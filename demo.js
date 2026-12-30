@@ -39,11 +39,13 @@ import {
   analyzeCylinderGrip,
   computeDomeContactPose,
   applyDomeContactFingers,
-  solveBilateralHandHold,
+  solveBilateralHandHold
+} from './src/index.js?v=5'
+import {
   buildBodyCollisionCapsules,
   resolveActorBodyCollisionXZ,
   solveCollisionFreeArmIK
-} from './src/index.js'
+} from './src/contact-target.js?v=5'
 
 const urlParams = new URLSearchParams(window.location.search)
 const IS_POSTER = urlParams.get('poster') === '1'
