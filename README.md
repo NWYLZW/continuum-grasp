@@ -1,8 +1,11 @@
 # `continuum-grasp`
 
-**Engine-agnostic, zero-dependency real-time persistent grasp & soft-contact solver for continuous spatial transitions.**
+**The science of natural touch, grip & soft-tissue squish — in `< 1 ms/frame` pure math.**  
+*把自然的抓握、贴合与软组织形变，做成 1 毫秒纯数学。*
 
-🌐 **Live Interactive Project Page & 3D Demo:** [https://nwylzw.github.io/continuum-grasp/](https://nwylzw.github.io/continuum-grasp/)  
+![ContinuumGrasp — Real-Time FEM Soft-Tissue & Persistent Grasp Engine](./og-preview.png)
+
+🌐 **Interactive 3D FEM Showcase:** [https://nwylzw.github.io/continuum-grasp/](https://nwylzw.github.io/continuum-grasp/)  
 📄 **Academic Paper Draft:** [`PAPER_OUTLINE.md`](./PAPER_OUTLINE.md)  
 🧪 **Reproducible 9,600-Frame Benchmark:** `node bench/benchmark.mjs`
 

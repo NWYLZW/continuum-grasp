@@ -3,126 +3,247 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ContinuumGrasp — Persistent Anatomically-Plausible Grasp &amp; Soft-Contact Maintenance</title>
-  <meta name="description" content="Engine-agnostic, zero-dependency real-time persistent grasp and soft-contact solver for continuous spatial transitions." />
+  <title>ContinuumGrasp — The science of natural touch, grip &amp; soft-tissue squish</title>
+  <meta name="description" content="Engine-agnostic, zero-dependency <1ms/frame analytical solver for persistent grasping, SE(3) arm IK, 2-DOF CMC thumb opposition, bilateral hand-holding, and tactile soft-tissue deformation." />
+  <meta property="og:title" content="ContinuumGrasp — The science of natural touch, grip &amp; soft-tissue squish." />
+  <meta property="og:description" content="Zero-dependency <1ms/frame pure-math solver for persistent grasping, SE(3) arm ergonomics, bilateral hand-holding, and real-time FEM soft-tissue squish." />
+  <meta property="og:type" content="website" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/NWYLZW/continuum-grasp/main/og-preview.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="ContinuumGrasp — The science of natural touch, grip &amp; soft-tissue squish." />
+  <meta name="twitter:description" content="Real-time <1ms/frame persistent grasp, SE(3) ergonomics, 2-DOF CMC thumb closure, and FEM soft-tissue deformation. Pure JS ES modules, zero dependencies." />
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/NWYLZW/continuum-grasp/main/og-preview.png" />
   <link rel="stylesheet" href="./demo.css" />
 </head>
 <body>
   <header class="hero">
-    <div class="container hero-top">
-      <div class="venue-tag">Open-Source Reference Core &amp; Interactive Technical Showcase · MIT License</div>
-      <h1>ContinuumGrasp: Persistent Anatomically-Plausible Grasp &amp; Soft-Contact Maintenance under Continuous Spatial Transitions</h1>
-      <p class="subtitle">
-        Zero-dependency, sub-millisecond analytical framework unifying SE(3) posture-agnostic clavicle–arm IK, hysteresis handoff/flip transitions, 2-DOF CMC + 1-DOF thumb closure, curved-dome contact, and bilateral hand-holding.
-      </p>
-      <div class="hero-actions">
-        <a class="btn btn-primary" href="https://github.com/NWYLZW/continuum-grasp" target="_blank" rel="noopener">GitHub Repository</a>
-        <a class="btn" href="https://github.com/NWYLZW/continuum-grasp/blob/main/PAPER_OUTLINE.md" target="_blank" rel="noopener">Paper Draft (PAPER_OUTLINE.md)</a>
-        <a class="btn" href="#benchmarks">Benchmarks &amp; Ablations</a>
-        <a class="btn" href="#related-work">Related Work</a>
-        <a class="btn" href="#citation">BibTeX</a>
+    <div class="container hero-row">
+      <div class="hero-brand">
+        <div class="title-line">
+          <h1>ContinuumGrasp</h1>
+          <span class="tagline-en">The science of natural touch, grip &amp; soft-tissue squish.</span>
+        </div>
+        <div class="tagline-zh">把自然的抓握、贴合与软组织形变，做成 1 毫秒纯数学。</div>
       </div>
-      <div class="kpi-strip">
-        <span class="kpi-pill">Runtime <strong>0.05–0.96 ms/f</strong></span>
-        <span class="kpi-pill">State Flickers <strong>0 / 9,600 f</strong></span>
-        <span class="kpi-pill">RMS Jitter Reduction <strong>2.6×</strong></span>
-        <span class="kpi-pill">Thumb Enclosure Gain <strong>+58° (267°)</strong></span>
-        <span class="kpi-pill">Dependencies <strong>0 (Pure ES Modules)</strong></span>
+
+      <div class="hero-right">
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="https://github.com/NWYLZW/continuum-grasp" target="_blank" rel="noopener">GitHub Repo</a>
+          <a class="btn" href="https://github.com/NWYLZW/continuum-grasp/blob/main/PAPER_OUTLINE.md" target="_blank" rel="noopener">Paper Draft</a>
+          <a class="btn" href="#benchmarks">Benchmarks</a>
+          <a class="btn" href="#related-work">Related Work</a>
+          <a class="btn" href="#citation">BibTeX</a>
+        </div>
+        <div class="kpi-strip">
+          <span class="kpi-pill"><strong>&lt; 1 ms/frame</strong></span>
+          <span class="kpi-pill"><strong>Pure Math</strong> · 0 Deps</span>
+          <span class="kpi-pill"><strong>0</strong> Flickers</span>
+          <span class="kpi-pill"><strong>2.6×</strong> Less Jitter</span>
+          <span class="kpi-pill"><strong>MIT</strong> License</span>
+        </div>
       </div>
     </div>
   </header>
 
   <main>
-    <!-- Live Interactive 3D Showcase running ./src/index.js directly in-browser -->
+    <!-- Live Dark Obsidian FEM Heatmap Showcase -->
     <section class="demo-section" id="live-demo">
       <div class="container">
         <div class="demo-card">
-          <div class="canvas-pane">
-            <canvas id="demoCanvas" aria-label="ContinuumGrasp live 3D solver canvas"></canvas>
-            <div class="canvas-hud-top">
-              <div class="stage-badge">
-                <span class="dot-live"></span>
-                <span id="stageBadgeText">Handrail Slide + Post Stops</span>
-              </div>
-              <div class="hud-legend">
-                <span class="leg-item"><span class="swatch" style="background:#38bdf8"></span>Arm L/Active</span>
-                <span class="leg-item"><span class="swatch" style="background:#34d399"></span>4 Fingers</span>
-                <span class="leg-item"><span class="swatch" style="background:#fbbf24"></span>Thumb / Stop Wall</span>
-              </div>
-            </div>
-            <div class="canvas-hud-bottom">
-              <div class="hint-pill">Drag canvas to orbit 3D view · Scroll to zoom · Runs live <code>./src/index.js</code> @ 60 Hz</div>
-              <div class="spark-box">
-                <div class="spark-title">
-                  <span>Telemetry</span>
-                  <span id="sparkVal">jump 0.0° | clip 0.0mm</span>
+          <div class="stage-top">
+            <div class="canvas-pane">
+              <canvas id="demoCanvas" aria-label="ContinuumGrasp live 3D FEM heatmap canvas"></canvas>
+
+              <!-- Poster Mode Typography Overlay (shown only when ?poster=1 for 1200x630 og-preview.png) -->
+              <div class="poster-overlay">
+                <div>
+                  <div class="poster-kicker">Open-Source Real-Time Contact Engine · MIT License</div>
+                  <h2 class="poster-title">ContinuumGrasp</h2>
+                  <p class="poster-sub">The science of natural touch, grip &amp; soft-tissue squish.</p>
+                  <p class="poster-zh">把自然的抓握、贴合与软组织形变，做成 1 毫秒纯数学。</p>
+                  <div class="poster-kpis">
+                    <div class="poster-kpi"><div class="poster-kpi-v">0.05–0.96 ms</div><div class="poster-kpi-k">Per Frame @ 60 Hz</div></div>
+                    <div class="poster-kpi"><div class="poster-kpi-v">0.00 mm</div><div class="poster-kpi-k">Dome &amp; Bilateral Clip</div></div>
+                    <div class="poster-kpi"><div class="poster-kpi-v">2.6×</div><div class="poster-kpi-k">Lower RMS Jitter</div></div>
+                    <div class="poster-kpi"><div class="poster-kpi-v">0 Deps</div><div class="poster-kpi-k">Pure ES Modules</div></div>
+                  </div>
                 </div>
-                <canvas id="sparkCanvas" width="229" height="44"></canvas>
+                <div class="poster-footer">
+                  <div></div>
+                  <div class="poster-url">github.com/NWYLZW/continuum-grasp</div>
+                </div>
+              </div>
+
+              <div class="canvas-hud-top">
+                <div class="stage-badge">
+                  <span class="dot-live"></span>
+                  <span id="stageBadgeText">Soft-Dome Cup &amp; Squish · Live Dual-Dome FEM</span>
+                </div>
+                <div class="hud-legend">
+                  <span class="leg-item"><span class="swatch" style="background:#ffffff;box-shadow:0 0 6px #fff"></span>Contact Probes</span>
+                  <span class="leg-item"><span class="swatch" style="background:#fde047"></span>Thumb CMC</span>
+                  <span class="leg-item"><span class="swatch" style="background:#38bdf8"></span>Hand Rig</span>
+                </div>
+              </div>
+
+              <div class="canvas-hud-bottom">
+                <div class="colorbar-box">
+                  <div class="colorbar-head">
+                    <span id="cbarLabel">FEM Surface Displacement |Δu|</span>
+                    <span class="orbit-hint">Drag Orbit · Scroll Zoom</span>
+                  </div>
+                  <div class="colorbar-bar"></div>
+                  <div class="colorbar-ticks">
+                    <span>0 mm (Rest)</span>
+                    <span>Bulge Rim</span>
+                    <span id="cbarMax">16 mm (Peak)</span>
+                  </div>
+                </div>
+                <div class="spark-box">
+                  <div class="spark-title">
+                    <span>Strain / Vel</span>
+                    <span id="sparkVal">jump 0.0° | clip 0.0mm</span>
+                  </div>
+                  <canvas id="sparkCanvas" width="232" height="36"></canvas>
+                </div>
               </div>
             </div>
+
+            <aside class="control-pane">
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                  <h3 class="pane-heading" style="margin:0;">Interactive Controls</h3>
+                  <label style="font-size:11px;color:#cbd5e1;display:flex;align-items:center;gap:5px;cursor:pointer;">
+                    <input type="checkbox" id="autoMotion" checked /> Auto Motion
+                  </label>
+                </div>
+                <div class="ctrl-row">
+                  <div class="ctrl-label"><span id="labelPrimary">Squeeze Force</span><code id="valPrimary">1.12</code></div>
+                  <input type="range" id="sliderPrimary" min="0.25" max="1.40" step="0.05" value="1.12" />
+                </div>
+                <div class="ctrl-row">
+                  <div class="ctrl-label"><span id="labelSecondary">Knead Phase (°)</span><code id="valSecondary">82°</code></div>
+                  <input type="range" id="sliderSecondary" min="0" max="360" step="2" value="82" />
+                </div>
+                <button class="toggle-chip" id="modeToggleBtn" style="width:100%;margin-top:3px;">
+                  <span id="modeToggleLabel">Surface: Soft-Dome Cup &amp; Squish</span>
+                  <span class="pill" style="background:#0284c7">SWITCH</span>
+                </button>
+              </div>
+
+              <div>
+                <h3 class="pane-heading">Live Ablation Toggles</h3>
+                <div class="toggle-grid">
+                  <button class="toggle-chip" id="abBarrier" title="Toggle Smooth Quadratic Barrier + Bounded Filter vs Hard-Clip">
+                    <span>Barrier</span><span class="pill">SMOOTH</span>
+                  </button>
+                  <button class="toggle-chip" id="abFsm" title="Toggle Hysteresis + Debounce FSM vs Greedy Switching">
+                    <span>FSM</span><span class="pill">HYSTERESIS</span>
+                  </button>
+                  <button class="toggle-chip" id="abThumb" style="grid-column:span 2;" title="Toggle 2-DOF CMC + 1-DOF Thumb Hinge vs Legacy Fixed-Cap">
+                    <span>Thumb Opposition</span><span class="pill">2-DOF+1-DOF</span>
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <h3 class="pane-heading">Real-Time Solver Telemetry</h3>
+                <div class="telemetry-grid">
+                  <div class="tel-cell"><div class="tel-k">Solve ms</div><div class="tel-v good" id="telMs">0.00 ms</div></div>
+                  <div class="tel-cell"><div class="tel-k">Max Clip</div><div class="tel-v good" id="telClip">0.00 mm</div></div>
+                  <div class="tel-cell"><div class="tel-k">Joint Jump</div><div class="tel-v good" id="telJump">0.00°</div></div>
+                  <div class="tel-cell"><div class="tel-k">State</div><div class="tel-v" id="telState">CUP SQUEEZE</div></div>
+                  <div class="tel-cell"><div class="tel-k">Flickers</div><div class="tel-v good" id="telFlicker">0</div></div>
+                  <div class="tel-cell"><div class="tel-k">Peak</div><div class="tel-v" id="telMetric">13.5mm Δu</div></div>
+                </div>
+                <div class="invariant-bar" id="invariantBar" style="margin-top:7px;">13-pt palm SDF +1.4mm · 6 FEM probes</div>
+              </div>
+            </aside>
           </div>
 
-          <aside class="control-pane">
-            <div>
-              <h3 class="pane-heading">1. Contact Scenario (Live Solver)</h3>
-              <div class="scenario-grid">
-                <button class="scenario-btn active" data-scenario="handrail">1. Handrail + Posts</button>
-                <button class="scenario-btn" data-scenario="limb">2. Elliptical Limb SE(3)</button>
-                <button class="scenario-btn" data-scenario="bilateral">3. Bilateral Hold</button>
-                <button class="scenario-btn" data-scenario="dome">4. Dome Pat / Cup</button>
-                <button class="scenario-btn span-2" data-scenario="dual_tube">5. Dual-Hand Elastic Tube + Gap Guard</button>
+          <!-- 5 Colorful NatuPy-Inspired Mode Thumbnail Cards -->
+          <div class="mode-strip" role="tablist" aria-label="Interactive Contact Scenarios">
+            <button class="mode-card active" data-scenario="dome">
+              <svg class="mode-thumb" viewBox="0 0 58 36" aria-hidden="true">
+                <defs>
+                  <radialGradient id="gDome1" cx="45%" cy="45%" r="55%"><stop offset="0%" stop-color="#ef4444"/><stop offset="45%" stop-color="#facc15"/><stop offset="75%" stop-color="#06b6d4"/><stop offset="100%" stop-color="#1e3a8a"/></radialGradient>
+                  <radialGradient id="gDome2" cx="50%" cy="50%" r="55%"><stop offset="0%" stop-color="#06b6d4"/><stop offset="100%" stop-color="#1e3a8a"/></radialGradient>
+                </defs>
+                <ellipse cx="20" cy="20" rx="13" ry="11" fill="url(#gDome1)" stroke="#7dd3fc" stroke-width="0.8"/>
+                <ellipse cx="41" cy="20" rx="12" ry="10.5" fill="url(#gDome2)" stroke="#38bdf8" stroke-width="0.7" opacity="0.85"/>
+                <circle cx="17" cy="17" r="1.8" fill="#fff"/><circle cx="23" cy="22" r="1.6" fill="#fff"/><circle cx="14" cy="22" r="1.5" fill="#fff"/>
+              </svg>
+              <div class="mode-meta">
+                <div class="mode-title">1. Soft-Dome Cup</div>
+                <div class="mode-sub">Dual-dome FEM squish</div>
               </div>
-            </div>
+            </button>
 
-            <div>
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-                <h3 class="pane-heading" style="margin:0;">2. Interactive Spatial Controls</h3>
-                <label style="font-size:11.5px;color:#cbd5e1;display:flex;align-items:center;gap:5px;cursor:pointer;">
-                  <input type="checkbox" id="autoMotion" checked /> Auto Motion
-                </label>
+            <button class="mode-card" data-scenario="dual_tube">
+              <svg class="mode-thumb" viewBox="0 0 58 36" aria-hidden="true">
+                <defs>
+                  <linearGradient id="gTube" x1="0%" y1="0%" x2="100%" y2="0%">
+                    <stop offset="0%" stop-color="#1e3a8a"/><stop offset="28%" stop-color="#ef4444"/><stop offset="50%" stop-color="#06b6d4"/><stop offset="74%" stop-color="#f97316"/><stop offset="100%" stop-color="#1e3a8a"/>
+                  </linearGradient>
+                </defs>
+                <path d="M6 23 Q29 12 52 17" fill="none" stroke="url(#gTube)" stroke-width="9" stroke-linecap="round"/>
+                <line x1="20" y1="15" x2="39" y2="15" stroke="#fbbf24" stroke-width="1.6" stroke-dasharray="2 2"/>
+                <circle cx="18" cy="18" r="2" fill="#fff"/><circle cx="41" cy="15" r="2" fill="#fff"/>
+              </svg>
+              <div class="mode-meta">
+                <div class="mode-title">2. Elastic Tube</div>
+                <div class="mode-sub">Dual-hand 68.5mm gap</div>
               </div>
-              <div class="ctrl-row">
-                <div class="ctrl-label"><span id="labelPrimary">Actor Lateral X (m)</span><code id="valPrimary">-0.22</code></div>
-                <input type="range" id="sliderPrimary" min="-0.36" max="0.36" step="0.01" value="-0.22" />
-              </div>
-              <div class="ctrl-row">
-                <div class="ctrl-label"><span id="labelSecondary">Actor Yaw (°)</span><code id="valSecondary">0°</code></div>
-                <input type="range" id="sliderSecondary" min="-35" max="35" step="1" value="0" />
-              </div>
-              <button class="toggle-chip" id="modeToggleBtn" style="width:100%;display:none;margin-top:4px;">
-                <span id="modeToggleLabel">Mode</span>
-                <span class="pill" style="background:#2563eb">SWITCH</span>
-              </button>
-            </div>
+            </button>
 
-            <div>
-              <h3 class="pane-heading">3. Live Ablation Toggles</h3>
-              <div class="toggle-grid">
-                <button class="toggle-chip" id="abBarrier" title="Toggle Smooth Quadratic Barrier + Bounded Filter vs Hard-Clip">
-                  <span>Barrier</span><span class="pill">SMOOTH</span>
-                </button>
-                <button class="toggle-chip" id="abFsm" title="Toggle Hysteresis + Debounce FSM vs Greedy Per-Frame Switching">
-                  <span>FSM</span><span class="pill">HYSTERESIS</span>
-                </button>
-                <button class="toggle-chip" id="abThumb" style="grid-column:span 2;" title="Toggle 2-DOF CMC + 1-DOF Anatomical Thumb Hinge vs Legacy Fixed-Cap">
-                  <span>Thumb Model</span><span class="pill">2-DOF+1-DOF</span>
-                </button>
+            <button class="mode-card" data-scenario="bilateral">
+              <svg class="mode-thumb" viewBox="0 0 58 36" aria-hidden="true">
+                <circle cx="29" cy="18" r="11" fill="none" stroke="#f97316" stroke-width="1.4" opacity="0.8"/>
+                <circle cx="29" cy="18" r="6" fill="rgba(239,68,68,0.45)" stroke="#facc15" stroke-width="1"/>
+                <path d="M6 24 L25 18 M52 24 L33 18" stroke="#38bdf8" stroke-width="3" stroke-linecap="round"/>
+                <path d="M52 24 L33 18" stroke="#c084fc" stroke-width="3" stroke-linecap="round"/>
+                <circle cx="29" cy="18" r="2.2" fill="#fff"/>
+              </svg>
+              <div class="mode-meta">
+                <div class="mode-title">3. Bilateral Hold</div>
+                <div class="mode-sub">H_mid finger interlock</div>
               </div>
-            </div>
+            </button>
 
-            <div>
-              <h3 class="pane-heading">4. Real-Time Telemetry</h3>
-              <div class="telemetry-grid">
-                <div class="tel-cell"><div class="tel-k">Solve Time</div><div class="tel-v good" id="telMs">0.00 ms</div></div>
-                <div class="tel-cell"><div class="tel-k">Max Clip</div><div class="tel-v good" id="telClip">0.00 mm</div></div>
-                <div class="tel-cell"><div class="tel-k">Joint Jump</div><div class="tel-v good" id="telJump">0.00°</div></div>
-                <div class="tel-cell"><div class="tel-k">State</div><div class="tel-v" id="telState">GRASPED</div></div>
-                <div class="tel-cell"><div class="tel-k">Flickers</div><div class="tel-v good" id="telFlicker">0</div></div>
-                <div class="tel-cell"><div class="tel-k">Metric</div><div class="tel-v" id="telMetric">206° enc</div></div>
+            <button class="mode-card" data-scenario="limb">
+              <svg class="mode-thumb" viewBox="0 0 58 36" aria-hidden="true">
+                <defs>
+                  <linearGradient id="gLimb" x1="0%" y1="0%" x2="0%" y2="100%">
+                    <stop offset="0%" stop-color="#1e3a8a"/><stop offset="52%" stop-color="#22c55e"/><stop offset="70%" stop-color="#facc15"/><stop offset="100%" stop-color="#1e3a8a"/>
+                  </linearGradient>
+                </defs>
+                <rect x="23" y="4" width="12" height="28" rx="6" fill="url(#gLimb)" stroke="#7dd3fc" stroke-width="0.8"/>
+                <ellipse cx="29" cy="11" rx="11" ry="3.2" fill="none" stroke="#fbbf24" stroke-width="1.5"/>
+                <circle cx="29" cy="21" r="2" fill="#fff"/>
+              </svg>
+              <div class="mode-meta">
+                <div class="mode-title">4. Limb SE(3)</div>
+                <div class="mode-sub">Axilla stop + 3D roll</div>
               </div>
-              <div class="invariant-bar" id="invariantBar" style="margin-top:6px;">uSafe=[0.12, 0.88] · postViol=0</div>
-            </div>
-          </aside>
+            </button>
+
+            <button class="mode-card" data-scenario="handrail">
+              <svg class="mode-thumb" viewBox="0 0 58 36" aria-hidden="true">
+                <line x1="10" y1="15" x2="10" y2="33" stroke="#64748b" stroke-width="2.5"/>
+                <line x1="48" y1="15" x2="48" y2="33" stroke="#64748b" stroke-width="2.5"/>
+                <line x1="6" y1="16" x2="52" y2="16" stroke="#38bdf8" stroke-width="4" stroke-linecap="round"/>
+                <circle cx="14" cy="16" r="4" fill="none" stroke="#fbbf24" stroke-width="1.3"/>
+                <circle cx="44" cy="16" r="4" fill="none" stroke="#fbbf24" stroke-width="1.3"/>
+                <circle cx="29" cy="16" r="2.2" fill="#fff"/>
+              </svg>
+              <div class="mode-meta">
+                <div class="mode-title">5. Handrail FSM</div>
+                <div class="mode-sub">Auto L↔R handoff</div>
+              </div>
+            </button>
+          </div>
         </div>
       </div>
     </section>
@@ -132,7 +253,7 @@
       <div class="container">
         <h2>Abstract &amp; Architecture</h2>
         <div class="abstract-box">
-          Maintaining continuous, anatomically plausible hand contact while characters walk, recline, turn, slide along railings or limbs, pat curved surfaces, or hold hands remains a persistent gap in real-time character animation. <strong>ContinuumGrasp</strong> unifies cylindrical, elliptical-limb, curved-dome, and bilateral hand-holding contacts under a single <code>ContactTarget</code> + <code>BoundaryWall</code> representation; localizes ergonomic clavicle–arm IK and polar wrist optimization into the actor's live SE(3) chest frame; stabilizes handoffs and palm-flip regrasps via a hysteresis-debounced FSM; and resolves 15-DOF finger articulation through sequential circle-chord polygon closure coupled with a handedness-invariant 2-DOF CMC thumb opposition + 1-DOF anatomical flexion-hinge solver guarded by a quadratic soft-barrier and barrier-respecting local trust-region temporal filter.
+          Maintaining continuous, anatomically plausible hand contact while characters walk, recline, turn, slide along railings or limbs, cup curved soft surfaces, or hold hands remains a persistent gap in real-time character animation. <strong>ContinuumGrasp</strong> unifies cylindrical, elliptical-limb, curved-dome, and bilateral hand-holding contacts under a single <code>ContactTarget</code> + <code>BoundaryWall</code> representation; localizes ergonomic clavicle–arm IK and polar wrist optimization into the actor's live SE(3) chest frame; stabilizes handoffs and palm-flip regrasps via a hysteresis-debounced FSM; and resolves 15-DOF finger articulation through sequential circle-chord polygon closure coupled with a handedness-invariant 2-DOF CMC thumb opposition + 1-DOF anatomical flexion-hinge solver guarded by a quadratic soft-barrier and barrier-respecting local trust-region temporal filter.
         </div>
 
         <div class="pillars">
@@ -160,7 +281,7 @@
     <section class="section" id="benchmarks">
       <div class="container">
         <h2>Standalone Benchmark &amp; Ablation Results</h2>
-        <p style="color:var(--ink-muted);margin-top:0;font-size:14px;">
+        <p style="color:#94a3b8;margin-top:0;font-size:13.5px;">
           Reproducible via <code>node bench/benchmark.mjs</code> (Node v22.22.2, zero dependencies, 1,200 frames/scenario @ 60 Hz, 9,600 frames total).
         </p>
 
@@ -178,30 +299,6 @@
             </thead>
             <tbody>
               <tr>
-                <td>Handrail Slide + Post Stops</td>
-                <td class="num">0.43–0.90</td>
-                <td class="num">1.26</td>
-                <td class="num">4.97°</td>
-                <td class="num">0</td>
-                <td><code>handoffs=1</code>, <code>postViol=0</code>, mean <code>enc=206°</code></td>
-              </tr>
-              <tr>
-                <td>Elliptical Limb + Axilla Stop (SE(3))</td>
-                <td class="num">0.19–0.22</td>
-                <td class="num">3.12</td>
-                <td class="num">4.01°</td>
-                <td class="num">0</td>
-                <td><code>uSafe=[0.28, 0.90]</code>, <code>wallViol=0</code></td>
-              </tr>
-              <tr>
-                <td>Bilateral Hold + Finger Interlock</td>
-                <td class="num">0.05</td>
-                <td class="num">0.00</td>
-                <td class="num">1.33°</td>
-                <td class="num">0</td>
-                <td><code>symErr&lt;=4.9mm</code>, <code>minFingerClr=+6.9mm</code></td>
-              </tr>
-              <tr>
                 <td>Curved Dome Pat &amp; Compliant Cup</td>
                 <td class="num">0.16–0.27</td>
                 <td class="num">0.00</td>
@@ -216,6 +313,30 @@
                 <td class="num">4.20°</td>
                 <td class="num">0</td>
                 <td><code>minGap=68.5mm</code>, <code>gapViol=0</code>, <code>squish=2.8mm</code></td>
+              </tr>
+              <tr>
+                <td>Bilateral Hold + Finger Interlock</td>
+                <td class="num">0.05</td>
+                <td class="num">0.00</td>
+                <td class="num">1.33°</td>
+                <td class="num">0</td>
+                <td><code>symErr&lt;=4.9mm</code>, <code>minFingerClr=+6.9mm</code></td>
+              </tr>
+              <tr>
+                <td>Elliptical Limb + Axilla Stop (SE(3))</td>
+                <td class="num">0.19–0.22</td>
+                <td class="num">3.12</td>
+                <td class="num">4.01°</td>
+                <td class="num">0</td>
+                <td><code>uSafe=[0.28, 0.90]</code>, <code>wallViol=0</code></td>
+              </tr>
+              <tr>
+                <td>Handrail Slide + Post Stops</td>
+                <td class="num">0.43–0.90</td>
+                <td class="num">1.26</td>
+                <td class="num">4.97°</td>
+                <td class="num">0</td>
+                <td><code>handoffs=1</code>, <code>postViol=0</code>, mean <code>enc=206°</code></td>
               </tr>
             </tbody>
           </table>
@@ -348,7 +469,7 @@
               </tr>
               <tr class="highlight-row">
                 <td>ContinuumGrasp (Ours)</td>
-                <td>Cylinders, Limbs, Domes, Bilateral, Tubes</td>
+                <td>Domes, Tubes, Bilateral, Limbs, Rails</td>
                 <td>Hysteresis FSM + Trust-Region</td>
                 <td>2-DOF CMC + 1-DOF Hinge</td>
                 <td>SE(3) Chest + 3D Capsules</td>
@@ -364,7 +485,7 @@
     <section class="section" id="citation">
       <div class="container">
         <h2>Paper Draft &amp; Citation</h2>
-        <p style="color:var(--ink-muted);margin-top:0;font-size:14px;">
+        <p style="color:#94a3b8;margin-top:0;font-size:13.5px;">
           Read the full mathematical formulation, derivations, and evaluation plan in
           <a href="https://github.com/NWYLZW/continuum-grasp/blob/main/PAPER_OUTLINE.md" target="_blank" rel="noopener"><code>PAPER_OUTLINE.md</code></a>
           or inspect the zero-dependency ES module source on
@@ -385,7 +506,7 @@
 
   <footer>
     <div class="container">
-      <strong>continuum-grasp</strong> · Zero-dependency ES modules · MIT License ·
+      <strong>continuum-grasp</strong> · The science of natural touch, grip &amp; soft-tissue squish · Zero-dependency ES modules · MIT License ·
       <a href="https://github.com/NWYLZW/continuum-grasp" target="_blank" rel="noopener">github.com/NWYLZW/continuum-grasp</a>
     </div>
   </footer>
