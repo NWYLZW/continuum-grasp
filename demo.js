@@ -33,13 +33,13 @@ import {
   computeDomeContactPose,
   applyDomeContactFingers,
   solveBilateralHandHold
-} from './src/index.js?v=7'
+} from './src/index.js?v=8'
 import {
   createCanonicalHandRig,
   initWorldHandState,
   wrapCylinderAnatomical,
   analyzeCylinderGrip
-} from './src/anatomical-hand.js?v=7'
+} from './src/anatomical-hand.js?v=8'
 import {
   createActorRig,
   setRigChestPose,
@@ -47,12 +47,12 @@ import {
   computeClavicleKinematics,
   createDynamicGraspFSM,
   createDualHandCoordinator
-} from './src/grasp-fsm.js?v=7'
+} from './src/grasp-fsm.js?v=8'
 import {
   buildBodyCollisionCapsules,
   resolveActorBodyCollisionXZ,
   solveCollisionFreeArmIK
-} from './src/contact-target.js?v=7'
+} from './src/contact-target.js?v=8'
 
 const urlParams = new URLSearchParams(window.location.search)
 const IS_POSTER = urlParams.get('poster') === '1'
@@ -72,7 +72,7 @@ const ui = {
   hudState: document.getElementById('hudState'),
   hudClip: document.getElementById('hudClip'),
   hudMs: document.getElementById('hudMs'),
-  camPresetBtns: Array.from(document.querySelectorAll('#camPresetBtns .seg-btn')),
+  camPresetBtns: Array.from(document.querySelectorAll('#camPresetBtns .seg-thumb')),
   leftPanel: document.getElementById('leftPanel'),
   rightPanel: document.getElementById('rightPanel'),
   toggleLeftPanel: document.getElementById('toggleLeftPanel'),
@@ -90,6 +90,11 @@ const ui = {
   sliderForce: document.getElementById('sliderForce'),
   valForce: document.getElementById('valForce'),
   forceLabel: document.getElementById('forceLabel'),
+  sliderDsize: document.getElementById('sliderDsize'),
+  valDsize: document.getElementById('valDsize'),
+  dsizeRow: document.getElementById('dsizeRow'),
+  domeGmodeBar: document.getElementById('domeGmodeBar'),
+  domeGmodeBtns: Array.from(document.querySelectorAll('#domeGmodeBar .gm-btn')),
   modeToggleBtn: document.getElementById('modeToggleBtn'),
   modeToggleLabel: document.getElementById('modeToggleLabel'),
   padTitleAction: document.getElementById('padTitleAction'),
@@ -144,7 +149,7 @@ const SCENARIO_META = {
     title: 'Soft-Dome Cup',
     padAction: 'Squeeze Pad',
     forceLabel: 'Squeeze',
-    cbarLabel: 'FEM Surface Displacement |Δu|',
+    cbarLabel: 'FEM Displacement',
     cbarMax: '16 mm',
     defaults: { rx: -0.20, rz: -0.35, sq: 0.10, px: 0.0, py: 0.0, force: 1.15 },
     subModes: ['cup_squeeze', 'pat'],
@@ -157,7 +162,7 @@ const SCENARIO_META = {
     title: 'Elastic Tube',
     padAction: 'Tube 3D Pull',
     forceLabel: 'Speed',
-    cbarLabel: 'Radial Compression Strain',
+    cbarLabel: 'Radial Strain',
     cbarMax: '4.5 mm',
     defaults: { rx: 0.0, rz: -0.34, sq: 0.08, px: 0.0, py: 0.0, force: 1.05 },
     subModes: ['alternate', 'sync', 'hold_lower'],
@@ -168,7 +173,7 @@ const SCENARIO_META = {
     title: 'Bilateral Hold',
     padAction: 'Midpoint H_mid',
     forceLabel: 'Sway',
-    cbarLabel: 'Bilateral Contact Pressure',
+    cbarLabel: 'Contact Pressure',
     cbarMax: '100 %',
     defaults: { rx: -0.26, rz: 0.0, sq: 0.0, px: 0.0, py: 0.0, force: 1.0 },
     subModes: ['finger_interlock', 'palm_hold'],
@@ -179,7 +184,7 @@ const SCENARIO_META = {
     title: 'Limb SE(3)',
     padAction: 'SE(3) Pitch/Roll',
     forceLabel: 'Slide',
-    cbarLabel: 'Radial Contact Intensity',
+    cbarLabel: 'Contact Intensity',
     cbarMax: '8 mm',
     defaults: { rx: -0.20, rz: -0.32, sq: 0.05, px: 0.15, py: 0.15, force: 1.0 },
     subModes: null,
@@ -189,7 +194,7 @@ const SCENARIO_META = {
     title: 'Handrail FSM',
     padAction: 'Slide / Pull',
     forceLabel: 'Grip',
-    cbarLabel: 'Grip Contact Field',
+    cbarLabel: 'Grip Field',
     cbarMax: '100 %',
     defaults: { rx: -0.22, rz: -0.34, sq: 0.0, px: 0.0, py: 0.0, force: 1.0 },
     subModes: null,
@@ -203,6 +208,15 @@ const RADAR_MAX_R = 0.78
 const app = {
   scenario: 'dome',
   handsMode: '2', // Scenario 2 mode: '1' (1-Hand Smart) | '2' (2-Hand Split) | 'tip' (2H + Tip Rub)
+  gmode: 'squish', // Scenario 1 mode: 'squish' | 'pull'
+  dsize: 1.0,      // Scenario 1 dome scale: 0.60 .. 1.60
+  pullOut: 0,      // live spring-damped tensile elongation (m)
+  pullX: 0,
+  pullY: 0,
+  vPullOut: 0,
+  vPullX: 0,
+  vPullY: 0,
+  pullActiveCenterX: -0.071,
   interactMode: 'smart',
   showSkeleton: !IS_POSTER,
   showColliders: urlParams.get('coll') === '1',
@@ -278,6 +292,10 @@ function scheduleUrlSync() {
   urlSyncTimer = setTimeout(() => {
     const p = new URLSearchParams()
     p.set('scene', app.scenario)
+    if (app.scenario === 'dome') {
+      if (Math.abs(app.dsize - 1.0) > 0.005) p.set('dsize', app.dsize.toFixed(2))
+      if (app.gmode !== 'squish') p.set('gmode', app.gmode)
+    }
     if (app.scenario === 'dual_tube') p.set('hands', app.handsMode)
     p.set('rx', app.rx.toFixed(3))
     p.set('rz', app.rz.toFixed(3))
@@ -296,9 +314,9 @@ function setTubeHandsMode(mode, syncUrl = true) {
   for (const btn of ui.tubeHandsBtns) {
     btn.classList.toggle('active', btn.dataset.hands === mode)
   }
-  // Sub-mode button (Alternate/Sync/Hold Lower) applies to 2-Hand Split
+  // Sub-mode button is optional in compact studio HUD
   if (app.scenario === 'dual_tube') {
-    ui.modeToggleBtn.style.display = mode === '2' ? 'inline-flex' : 'none'
+    if (ui.modeToggleBtn) ui.modeToggleBtn.style.display = mode === '2' ? 'inline-flex' : 'none'
     const labelMap = {
       '1': 'Elastic Tube · 1H Smart',
       '2': 'Elastic Tube · 2H Split',
@@ -311,12 +329,28 @@ function setTubeHandsMode(mode, syncUrl = true) {
   if (syncUrl) scheduleUrlSync()
 }
 
+function setDomeGmode(mode, syncUrl = true) {
+  if (mode !== 'squish' && mode !== 'pull') return
+  app.gmode = mode
+  for (const b of ui.domeGmodeBtns) b.classList.toggle('active', b.dataset.gmode === mode)
+  if (app.scenario === 'dome') {
+    ui.forceLabel.textContent = mode === 'pull' ? 'Tension' : 'Squeeze'
+    ui.cbarLabel.textContent = mode === 'pull' ? 'Tensile Strain' : 'FEM Displacement'
+    ui.cbarMax.textContent = mode === 'pull' ? '24 mm' : '16 mm'
+  }
+  if (syncUrl) scheduleUrlSync()
+}
+
 function hydrateFromUrl() {
   if (IS_POSTER) return false
   const sc = urlParams.get('scene')
   const validSc = sc && SCENARIO_META[sc] ? sc : 'dome'
   const hm = urlParams.get('hands')
   if (hm && ['1', '2', 'tip'].includes(hm)) app.handsMode = hm
+  const gm = urlParams.get('gmode')
+  if (gm === 'squish' || gm === 'pull') app.gmode = gm
+  const ds = parseFloat(urlParams.get('dsize'))
+  if (Number.isFinite(ds)) app.dsize = clamp(ds, 0.60, 1.60)
   selectScenario(validSc, false)
   let touched = false
   const num = (k, lo, hi) => {
@@ -389,7 +423,7 @@ function selectScenario(key, syncUrl = true) {
   app.domeReachRelease = false
 
   ui.stageBadgeText.textContent = meta.title
-  ui.padTitleAction.textContent = meta.padAction
+  if (ui.padTitleAction) ui.padTitleAction.textContent = meta.padAction
   ui.forceLabel.textContent = meta.forceLabel
   ui.sliderForce.value = app.force.toFixed(2)
   ui.valForce.textContent = app.force.toFixed(2)
@@ -399,13 +433,27 @@ function selectScenario(key, syncUrl = true) {
   if (ui.tubeHandsBar) {
     ui.tubeHandsBar.style.display = key === 'dual_tube' ? 'grid' : 'none'
   }
-  if (key === 'dual_tube') {
+  if (ui.domeGmodeBar) {
+    ui.domeGmodeBar.style.display = key === 'dome' ? 'grid' : 'none'
+  }
+  if (ui.dsizeRow) {
+    ui.dsizeRow.style.display = key === 'dome' ? 'flex' : 'none'
+  }
+  if (ui.sliderDsize && ui.valDsize) {
+    ui.sliderDsize.value = app.dsize.toFixed(2)
+    ui.valDsize.textContent = `${app.dsize.toFixed(2)}×`
+  }
+  if (key === 'dome') {
+    setDomeGmode(app.gmode, false)
+  } else if (key === 'dual_tube') {
     setTubeHandsMode(app.handsMode, false)
-  } else if (meta.subModes) {
-    ui.modeToggleBtn.style.display = 'inline-flex'
-    ui.modeToggleLabel.textContent = meta.subLabels[meta.subModes[0]]
-  } else {
-    ui.modeToggleBtn.style.display = 'none'
+  } else if (ui.modeToggleBtn) {
+    if (meta.subModes) {
+      ui.modeToggleBtn.style.display = 'inline-flex'
+      if (ui.modeToggleLabel) ui.modeToggleLabel.textContent = meta.subLabels[meta.subModes[0]]
+    } else {
+      ui.modeToggleBtn.style.display = 'none'
+    }
   }
   for (const card of ui.modeCards) card.classList.toggle('active', card.dataset.scenario === key)
   for (const b of ui.camPresetBtns) b.classList.toggle('active', b.dataset.cam === 'overview')
@@ -489,38 +537,60 @@ if (ui.toggleRightPanel && ui.reopenRightPanel) {
 }
 ui.autoMotion.addEventListener('change', () => { app.auto = ui.autoMotion.checked; scheduleUrlSync() })
 ui.resetPoseBtn.addEventListener('click', () => {
-  app.auto = true; ui.autoMotion.checked = true; selectScenario(app.scenario, true)
+  app.auto = true; ui.autoMotion.checked = true
+  app.dsize = 1.0; app.gmode = 'squish'
+  app.vPullOut = -0.35 // trigger visible elastic snap-back recoil impulse
+  selectScenario(app.scenario, true)
 })
 ui.sliderForce.addEventListener('input', () => {
   app.force = Number(ui.sliderForce.value)
   ui.valForce.textContent = app.force.toFixed(2)
   scheduleUrlSync()
 })
-ui.modeToggleBtn.addEventListener('click', () => {
-  const meta = SCENARIO_META[app.scenario]
-  if (!meta.subModes) return
-  app.subModeIdx = (app.subModeIdx + 1) % meta.subModes.length
-  ui.modeToggleLabel.textContent = meta.subLabels[meta.subModes[app.subModeIdx]]
-  app.temporal.dome = {}
-  app.temporal.bilat = {}
-})
+if (ui.sliderDsize) {
+  ui.sliderDsize.addEventListener('input', () => {
+    app.dsize = clamp(Number(ui.sliderDsize.value), 0.60, 1.60)
+    if (ui.valDsize) ui.valDsize.textContent = `${app.dsize.toFixed(2)}×`
+    scheduleUrlSync()
+  })
+}
+for (const btn of ui.domeGmodeBtns) {
+  btn.addEventListener('click', () => setDomeGmode(btn.dataset.gmode, true))
+}
+if (ui.modeToggleBtn) {
+  ui.modeToggleBtn.addEventListener('click', () => {
+    const meta = SCENARIO_META[app.scenario]
+    if (!meta.subModes) return
+    app.subModeIdx = (app.subModeIdx + 1) % meta.subModes.length
+    if (ui.modeToggleLabel) ui.modeToggleLabel.textContent = meta.subLabels[meta.subModes[app.subModeIdx]]
+    app.temporal.dome = {}
+    app.temporal.bilat = {}
+  })
+}
 
-function syncAblationChip(el, activeBad, goodTxt, badTxt) {
+function syncAblationChip(el, activeBad) {
   el.classList.toggle('warn', activeBad)
-  el.querySelector('.pill').textContent = activeBad ? badTxt : goodTxt
+  el.setAttribute('aria-pressed', activeBad ? 'false' : 'true')
+  const st = el.querySelector('.ab-state')
+  if (st) st.textContent = activeBad ? 'OFF' : 'ON'
 }
 ui.abBarrier.addEventListener('click', () => {
   app.hardClip = !app.hardClip
-  syncAblationChip(ui.abBarrier, app.hardClip, 'SMOOTH', 'HARD CLIP')
+  syncAblationChip(ui.abBarrier, app.hardClip)
   ui.abBarrier.title = app.hardClip
     ? 'Ablation OFF: hard clamping baseline — causes higher joint jitter'
     : 'Default ON: C¹ quadratic barrier minimizes joint jumps — click to test HARD CLIP ablation baseline'
 })
 ui.abFsm.addEventListener('click', () => {
-  app.greedyFsm = !app.greedyFsm; syncAblationChip(ui.abFsm, app.greedyFsm, 'HYST', 'GREEDY')
-  app.fsm = createDynamicGraspFSM({ greedyMode: app.greedyFsm }); app.flickerCount = 0
+  app.greedyFsm = !app.greedyFsm
+  syncAblationChip(ui.abFsm, app.greedyFsm)
+  app.fsm = createDynamicGraspFSM({ greedyMode: app.greedyFsm })
+  app.flickerCount = 0
 })
-ui.abThumb.addEventListener('click', () => { app.legacyThumb = !app.legacyThumb; syncAblationChip(ui.abThumb, app.legacyThumb, '2+1D', 'LEGACY') })
+ui.abThumb.addEventListener('click', () => {
+  app.legacyThumb = !app.legacyThumb
+  syncAblationChip(ui.abThumb, app.legacyThumb)
+})
 
 const copyBtn = document.getElementById('copyBibBtn')
 if (copyBtn) {
@@ -692,7 +762,7 @@ function drawPosturePad() {
   pctx.fillText('dbl-click reset', splitX + 8, h - 5)
 
   const postWord = app.sq < 0.28 ? 'Stand' : app.sq < 0.72 ? 'Crouch' : 'Kneel'
-  ui.postureReadout.textContent = `${postWord} ${Math.round(app.sq * 100)}% · (${app.px.toFixed(1)}, ${app.py.toFixed(1)})`
+  ui.postureReadout.textContent = `${postWord} ${Math.round(app.sq * 100)}%`
 }
 
 // ── 3. Direct 3D Canvas Drag-to-Grab + Camera Orbit ───────────────
@@ -1113,6 +1183,9 @@ function pushIdleMannequinArm(quads, rig, side, rgb = [174, 190, 214], alpha = 0
 function evalContinuousFemChestSurface(u, v) {
   // u in [-1, 1] wraps smoothly across anterior chest & flanks; v in [0, 1] waist -> clavicle
   const u2 = u * u
+  const s = clamp(app.dsize || 1.0, 0.60, 1.60)
+  const sFrac = (s - 0.60) / 1.00 // 0 at 0.60x, 0.4 at 1.00x, 1.0 at 1.60x
+
   // Smooth anatomical neckline & waist contour tucking flush into the frosted porcelain torso
   const yTop = 1.228 - 0.018 * u2
   const yBot = 0.905 + 0.010 * u2
@@ -1122,36 +1195,59 @@ function evalContinuousFemChestSurface(u, v) {
   const waistTaper = 0.104 + 0.039 * Math.sin(clamp((v - 0.05) / 0.95, 0, 1) * Math.PI * 0.86) + 0.012 * v
   const rzTorso = 0.080 + 0.014 * Math.sin(v * Math.PI)
   const theta = u * 1.12
-  const x = Math.sin(theta) * waistTaper
+  let x = Math.sin(theta) * waistTaper
   let z = 0.440 - Math.cos(theta) * rzTorso
   let y = yBase
   let baseHeight = 0
+  let pullStrain = 0
 
-  // Continuous dual teardrop soft-tissue mounds emerging seamlessly from the ribcage
+  // Continuous dual teardrop soft-tissue mounds scaling smoothly with Dome Size (0.60x -> 1.60x)
   const cleavageMask = 1 - 0.62 * Math.exp(-Math.pow(x / 0.022, 2))
+  const rx = 0.066 * lerp(0.80, 1.22, sFrac)
+  const ryUp = 0.095 * lerp(0.82, 1.18, sFrac)
+  const ryDown = 0.050 * lerp(0.76, 1.32, sFrac)
+  const amp = 0.066 * s
+  const droop = 0.009 * Math.pow(s, 1.45)
+  const creaseScale = Math.pow(s, 1.25)
+
   for (const sideSign of [-1, 1]) {
     const cx = sideSign * 0.071
-    const cy = 1.064
+    const cy = 1.064 - 0.008 * Math.max(0, s - 1.0)
     const dx = (x - cx) - sideSign * 0.005 * Math.max(0, 1 - Math.abs(yBase - cy) / 0.085)
     const dy = yBase - cy
-    // Asymmetric teardrop: silky upper slope (0.095m), rounder fuller lower pole (0.050m)
-    const rx = 0.066
-    const ry = dy > 0 ? 0.095 : 0.050
+    const ry = dy > 0 ? ryUp : ryDown
     const r2 = (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry)
-    if (r2 < 3.6) {
+    if (r2 < 3.8) {
       const m = Math.exp(-1.72 * Math.pow(r2, 1.14))
-      // Subtle inframammary crease tuck right below lower pole
-      const underCrease = dy < -0.040 && dy > -0.074
-        ? -0.008 * Math.exp(-Math.pow((dy + 0.054) / 0.011, 2)) * Math.exp(-Math.pow(dx / 0.062, 2))
+      // Crisp lower-pole inframammary crease tuck scaling naturally with dome fullness
+      const creaseCenter = -0.054 * lerp(0.82, 1.24, sFrac)
+      const underCrease = dy < creaseCenter * 0.72 && dy > creaseCenter * 1.38
+        ? -0.008 * creaseScale * Math.exp(-Math.pow((dy - creaseCenter) / 0.011, 2)) * Math.exp(-Math.pow(dx / (rx * 0.95), 2))
         : 0
-      const amp = 0.066
       const contrib = (amp * m + underCrease) * cleavageMask
-      z -= contrib // -Z protrudes forward toward actor (apex sits cleanly at z ~ 0.289)
-      y -= 0.009 * m
+      z -= contrib // -Z protrudes forward toward actor
+      y -= droop * m
       baseHeight += Math.max(0, m * cleavageMask)
+
+      // Live Continuum Tensile Pull + Poisson Radial Necking on the active mound!
+      const isPullTarget = (sideSign < 0 && app.pullActiveCenterX < 0) || (sideSign > 0 && app.pullActiveCenterX > 0)
+      if (isPullTarget && Math.abs(app.pullOut) + Math.abs(app.pullX) + Math.abs(app.pullY) > 1e-4) {
+        const rNorm = Math.sqrt(r2)
+        const peakEnv = Math.exp(-1.95 * r2) * cleavageMask
+        // Volume-conserving Poisson necking collar (annulus rNorm ~ 0.85..1.45 narrows radially toward center!)
+        const neckEnv = Math.exp(-3.4 * Math.pow(rNorm - 1.02, 2)) * cleavageMask
+        const pOut = app.pullOut
+        const neckFrac = clamp(pOut / 0.024, -0.5, 1.2)
+        z -= pOut * peakEnv
+        z += 0.0045 * neckFrac * neckEnv // subtle inward Poisson collar tuck
+        x += app.pullX * peakEnv - dx * 0.14 * neckFrac * neckEnv
+        y += app.pullY * peakEnv - dy * 0.12 * neckFrac * neckEnv
+        pullStrain += Math.abs(pOut) * 1000 * (peakEnv * 0.95 + neckEnv * 0.78) +
+          Math.hypot(app.pullX, app.pullY) * 1000 * (peakEnv * 0.65 + neckEnv * 0.55)
+      }
     }
   }
-  return { pt: new Vec3(x, y, z), baseHeight }
+  return { pt: new Vec3(x, y, z), baseHeight, pullStrain }
 }
 
 /**
@@ -1249,7 +1345,7 @@ function conformHandFingersToFemSurface(handState, surfPose, opts = {}) {
   const _mid = new Vec3()
   const targetSurfOffset = -softPress * 0.25
   const fLo = [-0.52, -0.35, -0.20]
-  const fHi = [1.38, 1.48, 1.28]
+  const fHi = [1.48, 1.58, 1.38]
 
   // Pass 1: Conform all 4 fingers (MCP, PIP, DIP->TIP) sequentially onto TRUE teardrop FEM surface!
   for (let di = 1; di <= 4; di++) {
@@ -1323,7 +1419,7 @@ function conformHandFingersToFemSurface(handState, surfPose, opts = {}) {
   const oppAxis = new Vec3().crossVectors(mcDir, palmIn)
   if (oppAxis.lengthSq() > 1e-6) {
     oppAxis.normalize()
-    const loOpp = -0.85, hiOpp = 0.85, spanOpp = hiOpp - loOpp
+    const loOpp = -0.85, hiOpp = 1.35, spanOpp = hiOpp - loOpp
     const prevOpp = tState ? tState.femThumbFlex[0] : undefined
     const rSkin0 = thumb.radii[0] * 0.94
     const rSkin1 = thumb.radii[1] * 0.94
@@ -1367,7 +1463,7 @@ function conformHandFingersToFemSurface(handState, surfPose, opts = {}) {
     if (tHinge.lengthSq() > 1e-6) tHinge.normalize()
     else tHinge.copy(fingerHinge)
 
-    const lo = -0.55, hi = j === 1 ? 1.10 : 1.05, span = hi - lo
+    const lo = -0.55, hi = j === 1 ? 1.35 : 1.30, span = hi - lo
     const rSkin = thumb.radii[j] * 0.94
     const prevT = tState ? tState.femThumbFlex[j] : undefined
     const evalT = ang => {
@@ -1469,13 +1565,14 @@ function pushContinuousFemChestQuads(quads, activeDomeCenter, probes, webCenter,
 
   // Continuous 40 x 30 sculpted parametric FEM upper-torso shell
   const nx = 40, ny = 30
+  const isPull = app.gmode === 'pull'
   const grid = []
   for (let iy = 0; iy <= ny; iy++) {
     const v = iy / ny
     const row = []
     for (let ix = 0; ix <= nx; ix++) {
       const u = (ix / nx) * 2 - 1
-      const { pt: p, baseHeight } = evalContinuousFemChestSurface(u, v)
+      const { pt: p, baseHeight, pullStrain } = evalContinuousFemChestSurface(u, v)
 
       // Gentle viscoelastic harmonic ripple
       const ripple = 0.0024 * squeezeAmt * baseHeight * Math.sin(timeS * 4.5 - v * 7.0 + u * 2.5)
@@ -1484,28 +1581,28 @@ function pushContinuousFemChestQuads(quads, activeDomeCenter, probes, webCenter,
       let indent = 0
       let bulge = 0
       if (probes.length && squeezeAmt > 0.01) {
+        const indScale = isPull ? 0.32 : 1.0
         for (let k = 0; k < probes.length; k++) {
           const pr = probes[k]
           const d = p.distanceTo(pr.pt) / pr.radius
           if (d < 3.4) {
-            indent += pr.depth * Math.exp(-1.85 * d * d)
-            bulge += pr.depth * 0.36 * Math.exp(-2.8 * Math.pow(d - 1.32, 2))
+            indent += pr.depth * indScale * Math.exp(-1.85 * d * d)
+            bulge += pr.depth * 0.36 * indScale * Math.exp(-2.8 * Math.pow(d - 1.32, 2))
           }
         }
-        if (webCenter) {
+        if (webCenter && !isPull) {
           const dw = p.distanceTo(webCenter) / 0.044
           if (dw < 2.6) bulge += 0.008 * squeezeAmt * Math.exp(-2.0 * dw * dw)
         }
-        // Physically cave INWARD (+Z) right under every finger/palm & bulge outward in the gaps!
         const activeMask = Math.exp(-Math.pow((p.x - activeDomeCenter.x) / 0.12, 2))
         p.z += (indent * 1.15 - bulge * 0.72)
-        p.y += 0.0075 * squeezeAmt * baseHeight * activeMask
+        p.y += (isPull ? 0.002 : 0.0075) * squeezeAmt * baseHeight * activeMask
       }
 
-      // Luminous NatuPy rainbow contour: vivid sapphire flanks -> luminous cyan/turquoise on BOTH mounds -> blazing yellow/orange/crimson at contact!
-      const strainMm = (indent * 1.55 + bulge * 1.10) * 1000
+      // Luminous NatuPy rainbow contour: vivid sapphire flanks -> cyan mounds -> golden/crimson squish OR tensile root+peak strain!
+      const strainMm = (indent * 1.55 + bulge * 1.10) * 1000 + pullStrain * 0.92
       const baseContour = 0.06 + 0.38 * Math.pow(clamp(baseHeight, 0, 1), 0.78) + Math.abs(ripple) * 40
-      const heat = clamp(baseContour + strainMm / 13.0, 0.04, 1.0)
+      const heat = clamp(baseContour + strainMm / (isPull ? 16.5 : 13.0), 0.04, 1.0)
       row.push({ p, heat })
     }
     grid.push(row)
@@ -1856,16 +1953,19 @@ function stepAndRender(dt) {
 
     const phase = IS_POSTER ? Math.PI * 0.5 : (t * 2.1 + 1.2)
     const tSolve0 = performance.now()
+    const dSc = clamp(app.dsize || 1.0, 0.60, 1.60)
+    const dRad = 0.066 * lerp(0.76, 1.34, (dSc - 0.60) / 1.00)
+    const dCz = 0.352 - (dSc - 1.0) * 0.022
     const domeLeft = createDomeTarget({
-      center: new Vec3(isCup ? -0.071 : 0.0, isCup ? 1.060 : 1.12, 0.352),
+      center: new Vec3(isCup ? -0.071 : 0.0, isCup ? (1.060 - 0.008 * Math.max(0, dSc - 1.0)) : 1.12, dCz),
       normal: isCup ? new Vec3(-0.14, 0.05, -0.988).normalize() : new Vec3(0, 0.92, -0.39).normalize(),
-      radius: isCup ? 0.066 : 0.088, softness: isCup ? 0.85 : 0.18,
+      radius: isCup ? dRad : 0.088, softness: isCup ? 0.85 : 0.18,
       surfaceOffset: isCup ? 0.002 : 0.008, mode, squeezeStrength: clamp(force * 0.85, 0.2, 1.0)
     })
     const domeRight = createDomeTarget({
-      center: new Vec3(0.071, 1.060, 0.352),
+      center: new Vec3(0.071, 1.060 - 0.008 * Math.max(0, dSc - 1.0), dCz),
       normal: new Vec3(0.14, 0.05, -0.988).normalize(),
-      radius: 0.066, softness: 0.85, surfaceOffset: 0.002,
+      radius: dRad, softness: 0.85, surfaceOffset: 0.002,
       mode: 'cup_squeeze', squeezeStrength: clamp(force * 0.85, 0.2, 1.0)
     })
 
@@ -1936,6 +2036,24 @@ function stepAndRender(dt) {
           : (activeSide === 'R' ? domeLeft : domeRight))
       : domeLeft
     app.lastActiveSide = activeSide
+    app.pullActiveCenterX = activeDome.center.x
+
+    // Spring-damped continuum tensile elongation & elastic snap-back recoil (gmode === 'pull' vs 'squish')
+    const isPullMode = isCup && app.gmode === 'pull' && !app.domeReachRelease && !IS_POSTER
+    const pullCycle = app.auto ? (0.62 + 0.38 * Math.sin(phase)) : 1.0
+    const targetPullOut = isPullMode ? clamp((0.015 + 0.0085 * force) * pullCycle * lerp(0.82, 1.18, (dSc - 0.60) / 1.0), 0.012, 0.025) : 0
+    const targetPullX = isPullMode ? (app.auto ? 0.006 * Math.sin(phase * 0.7) : -app.px * 0.015 * force) : 0
+    const targetPullY = isPullMode ? (app.auto ? 0.006 * Math.cos(phase * 0.7) : app.py * 0.015 * force) : 0
+    const kPull = 155, cPull = 15
+    app.vPullOut += (kPull * (targetPullOut - app.pullOut) - cPull * app.vPullOut) * dt
+    app.vPullX += (kPull * (targetPullX - app.pullX) - cPull * app.vPullX) * dt
+    app.vPullY += (kPull * (targetPullY - app.pullY) - cPull * app.vPullY) * dt
+    app.pullOut += app.vPullOut * dt
+    app.pullX += app.vPullX * dt
+    app.pullY += app.vPullY * dt
+    if (!isPullMode && Math.abs(app.pullOut) < 1e-4 && Math.abs(app.vPullOut) < 1e-3) {
+      app.pullOut = 0; app.pullX = 0; app.pullY = 0
+    }
 
     // 2. Seat palm & 5 digits DIRECTLY on the TRUE rendered parametric teardrop FEM surface (isCup)
     //    or spherical crown (pat), with 3D Arm-Around-Torso Routing & Forearm Capsule Clearance!
@@ -2159,14 +2277,16 @@ function stepAndRender(dt) {
     for (let i = 0; i < sensorPts.length; i++) drawSensorProbe(cam, sensorPts[i], clamp(0.65 + 0.35 * squeezePulse, 0.5, 1.0))
 
     const depthMm = (14.5 * squeezePulse).toFixed(1)
+    const pullMm = Math.hypot(app.pullOut, app.pullX, app.pullY) * 1000
     const pushNote = app.bodyPushMm > 0.5 ? ` · push:+${Math.round(app.bodyPushMm)}mm` : ''
-    stateText = blockedByTorso ? 'RELEASED' : outOfReach ? 'RELEASED' : `${isCup ? 'CUP' : 'PAT'} (${activeSide})`
-    metricText = blockedByTorso ? 'torso guard' : outOfReach ? `reach ${Math.round(armIK.reachRatio * 100)}%` : `${depthMm}mm Δu`
+    const isPullActive = isCup && app.gmode === 'pull' && !outOfReach
+    stateText = blockedByTorso ? 'RELEASED' : outOfReach ? 'RELEASED' : isPullActive ? `PULL (${activeSide})` : `${isCup ? 'CUP' : 'PAT'} (${activeSide})`
+    metricText = blockedByTorso ? 'torso guard' : outOfReach ? `reach ${Math.round(armIK.reachRatio * 100)}%` : isPullActive ? `+${pullMm.toFixed(1)}mm pull` : `${depthMm}mm Δu`
     invariantText = blockedByTorso
       ? `Torso guard RELEASED · bodyClip=${app.bodyClipMm.toFixed(1)}mm · armClip=0.0mm${pushNote}`
       : outOfReach
         ? `Out of reach (${Math.round(armIK.reachRatio * 100)}%) · bodyClip=${app.bodyClipMm.toFixed(1)}mm${pushNote}`
-        : `FEM ${activeDome === domeLeft ? 'Left' : 'Right'} · palmGap=${app.palmSurfaceGapMm.toFixed(1)}mm · tipGap=${app.maxFingerSurfaceGapMm.toFixed(1)}mm${pushNote}`
+        : `${isPullActive ? 'Tensile' : 'FEM'} ${activeDome === domeLeft ? 'Left' : 'Right'} · palmGap=${app.palmSurfaceGapMm.toFixed(1)}mm · tipGap=${app.maxFingerSurfaceGapMm.toFixed(1)}mm${pushNote}`
   } else if (app.scenario === 'dual_tube') {
     drawStudioGrid(cam, 0.44)
     const hMode = app.handsMode
@@ -2572,19 +2692,19 @@ function stepAndRender(dt) {
     const clipCls = clipMm <= 2.5 ? 'good' : clipMm <= 4.5 ? 'warn' : 'bad'
     ui.telClip.className = 'tel-v ' + clipCls
     ui.telJump.textContent = `${jumpDeg.toFixed(2)}°`
-    ui.telJump.className = 'tel-v ' + (jumpDeg <= 6 ? 'good' : jumpDeg <= 10 ? 'warn' : 'bad')
+    ui.telJump.className = 'tel-v' + (jumpDeg > 10 ? ' bad' : jumpDeg > 6 ? ' warn' : '')
     ui.telState.textContent = stateText
     ui.telFlicker.textContent = String(app.flickerCount)
     ui.telFlicker.className = 'tel-v ' + (app.flickerCount === 0 ? 'good' : 'bad')
     ui.telMetric.textContent = metricText
     ui.invariantBar.textContent = invariantText
-    ui.sparkVal.textContent = `jump ${jumpDeg.toFixed(1)}° | clip ${clipMm.toFixed(1)}mm`
+    ui.sparkVal.textContent = `jump ${jumpDeg.toFixed(1)}° · clip ${clipMm.toFixed(1)}mm`
     if (ui.hudState) ui.hudState.textContent = stateText
     if (ui.hudClip) {
-      ui.hudClip.textContent = `CLIP ${clipMm.toFixed(2)}mm`
+      ui.hudClip.textContent = `${clipMm.toFixed(2)} mm`
       ui.hudClip.className = 'sp-val ' + clipCls
     }
-    if (ui.hudMs) ui.hudMs.textContent = `${app.solveMsSmooth.toFixed(1)}ms`
+    if (ui.hudMs) ui.hudMs.textContent = `${app.solveMsSmooth.toFixed(1)} ms`
   }
   app.frameIdx++
 }
@@ -2595,6 +2715,9 @@ window.__CONTINUUM_DEMO__ = {
   getState: () => ({
     scenario: app.scenario,
     handsMode: app.handsMode,
+    gmode: app.gmode,
+    dsize: +app.dsize.toFixed(2),
+    pullMm: +(Math.hypot(app.pullOut, app.pullX, app.pullY) * 1000).toFixed(2),
     auto: app.auto,
     showSkeleton: app.showSkeleton,
     showColliders: app.showColliders,
