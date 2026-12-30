@@ -88,10 +88,9 @@
                     <button class="it-btn" id="modeGrabBtn" data-imode="grab" title="Drag anywhere on canvas to pull/press the grasp directly in 3D">Drag Grasp</button>
                     <button class="it-btn" id="modeOrbitBtn" data-imode="orbit" title="Drag anywhere on canvas to orbit 3D camera">Orbit 3D</button>
                   </div>
-                  <div class="hud-legend">
-                    <span class="leg-item"><span class="swatch" style="background:#ffffff;box-shadow:0 0 6px #fff"></span>Probes</span>
-                    <span class="leg-item"><span class="swatch" style="background:#fde047"></span>Thumb</span>
-                  </div>
+                  <button class="skel-toggle active" id="skelToggleBtn" title="Toggle internal skeleton diagram overlay (骨骼示意图)">
+                    <span class="swatch" style="background:#38bdf8;box-shadow:0 0 6px #38bdf8"></span>Skeleton
+                  </button>
                 </div>
               </div>
 
@@ -143,6 +142,13 @@
                   <span class="pad-hint" id="postureReadout">Stand 0% · (0.0, 0.0)</span>
                 </div>
                 <canvas id="posturePadCanvas" width="296" height="102" aria-label="Posture height bar and 2D traction squeeze pad"></canvas>
+              </div>
+
+              <!-- Scenario 2 Hand Mode Selector (1-Hand Smart / 2-Hand Split / 2H + Tip Rub) -->
+              <div class="tube-hands-bar" id="tubeHandsBar" style="display:none;" role="group" aria-label="Elastic Tube Hand Mode">
+                <button class="th-btn" data-hands="1" title="Single-hand smart auto L↔R handoff, palm flip on crouch/kneel, full elastic stroke">1-Hand Smart</button>
+                <button class="th-btn active" data-hands="2" title="Dual-hand split grasp with 68.5mm axial separation guard">2-Hand Split</button>
+                <button class="th-btn" data-hands="tip" title="Lower hand holds barrel while upper cupped hand rubs the dome tip">2H + Tip Rub</button>
               </div>
 
               <!-- Compact Force Slider + Sub-mode switch -->
@@ -216,7 +222,7 @@
               </svg>
               <div class="mode-meta">
                 <div class="mode-title">2. Elastic Tube</div>
-                <div class="mode-sub">Dual-hand 68.5mm gap</div>
+                <div class="mode-sub">1H smart · 2H · tip rub</div>
               </div>
             </button>
 
