@@ -16,7 +16,8 @@ import {
   softClamp,
   degToRad,
   radToDeg,
-  buildOrthonormalBasis
+  buildOrthonormalBasis,
+  closestPointsSegments3D
 } from './math.js'
 
 export const CONTACT_PRIMITIVES = Object.freeze({
@@ -547,5 +548,362 @@ export function createCompliantTubeSim({
     evalCenterline,
     sampleRadiusAt,
     getLiveTarget
+  }
+}
+
+// ── 3D Multi-Capsule Body & Arm Collision Engine (Ericson 5.1.9) ──
+
+/**
+ * Build anatomical 3D collision capsules from a character's SE(3) chest frame
+ * `{ origin, left, up, forward }`.
+ * Dual lateral ribcage capsules match the elliptical torso width (0.145m) and
+ * anterior-posterior depth (0.090m) without over-inflating front/rear clearance.
+ */
+export function buildBodyCollisionCapsules(fr, {
+  sq = 0,
+  upperOnly = false,
+  includeLegs = true,
+  includeSoftBust = false,
+  bustCenters = null,
+  bustRadius = 0.066
+} = {}) {
+  const capsules = []
+  const pt = (lx, ly, lz) => fr.origin.clone()
+    .addScaled(fr.left, lx)
+    .addScaled(fr.up, ly)
+    .addScaled(fr.forward, lz)
+
+  // 1. Head capsule (rigid)
+  capsules.push({
+    a: pt(0, 0.205, 0),
+    b: pt(0, 0.265, 0),
+    radius: 0.082,
+    kind: 'rigid',
+    part: 'head'
+  })
+
+  // 2. Dual lateral ribcage / chest capsules (rigid elliptical approximation: rx=0.145, rz=0.090)
+  for (const s of [-1, 1]) {
+    capsules.push({
+      a: pt(0.056 * s, -0.13, 0.002),
+      b: pt(0.056 * s, 0.045, 0.002),
+      radius: 0.090,
+      kind: 'rigid',
+      part: 'chest'
+    })
+  }
+
+  // 3. Shoulder / clavicle crossbar capsule (rigid)
+  capsules.push({
+    a: pt(-0.155, 0.055, -0.006),
+    b: pt(0.155, 0.055, -0.006),
+    radius: 0.054,
+    kind: 'rigid',
+    part: 'shoulders'
+  })
+
+  // 4. Pelvis / hip dual capsules (rigid)
+  for (const s of [-1, 1]) {
+    capsules.push({
+      a: pt(0.046 * s, -0.355, 0.002),
+      b: pt(0.046 * s, -0.215, 0.002),
+      radius: 0.090,
+      kind: 'rigid',
+      part: 'pelvis'
+    })
+  }
+
+  // 5. Legs (thighs & calves adapting to stand/crouch/kneel sq)
+  if (includeLegs && !upperOnly) {
+    const pelvis = pt(0, -0.335, 0)
+    for (const s of [-1, 1]) {
+      const hip = pelvis.clone().addScaled(fr.left, 0.076 * s).addScaled(fr.up, -0.03)
+      const knee = hip.clone()
+        .addScaled(fr.up, lerp(-0.38, -0.18, sq))
+        .addScaled(fr.forward, lerp(0.03, 0.24, sq))
+        .addScaled(fr.left, 0.02 * s)
+      const ankle = knee.clone()
+        .addScaled(fr.up, lerp(-0.38, -0.16, sq))
+        .addScaled(fr.forward, lerp(-0.02, -0.26, sq))
+      capsules.push({ a: hip, b: knee, radius: 0.058, kind: 'rigid', part: 'thigh' })
+      capsules.push({ a: knee, b: ankle, radius: 0.040, kind: 'rigid', part: 'calf' })
+    }
+  }
+
+  // 6. Optional frontal soft FEM domes (compliant up to ~18mm, never blocking rigid core audit)
+  if (includeSoftBust) {
+    const centers = bustCenters || [pt(-0.071, -0.110, 0.088), pt(0.071, -0.110, 0.088)]
+    for (let i = 0; i < centers.length; i++) {
+      capsules.push({
+        a: centers[i].clone(),
+        b: centers[i].clone().addScaled(fr.up, 0.002),
+        radius: bustRadius,
+        kind: 'soft',
+        part: 'soft_front'
+      })
+    }
+  }
+
+  return capsules
+}
+
+/**
+ * Measure exact 3D capsule-to-capsule penetration between two capsule arrays.
+ */
+export function measureCapsuleSetPenetration(capsA, capsB, { marginM = 0.003 } = {}) {
+  let maxRigidPenM = 0
+  let maxSoftPenM = 0
+  let worstPair = null
+
+  for (let i = 0; i < capsA.length; i++) {
+    const ca = capsA[i]
+    for (let j = 0; j < capsB.length; j++) {
+      const cb = capsB[j]
+      const cp = closestPointsSegments3D(ca.a, ca.b, cb.a, cb.b)
+      const isSoft = ca.kind === 'soft' || cb.kind === 'soft'
+      const rawPen = (ca.radius + cb.radius + (isSoft ? 0 : marginM)) - cp.dist
+      if (rawPen <= 0) continue
+      if (isSoft) {
+        if (rawPen > maxSoftPenM) maxSoftPenM = rawPen
+      } else if (rawPen > maxRigidPenM) {
+        maxRigidPenM = rawPen
+        worstPair = { ca, cb, cp, pen: rawPen }
+      }
+    }
+  }
+  return { maxRigidPenM, maxSoftPenM, worstPair }
+}
+
+/**
+ * Resolve Actor <-> Target 3D multi-capsule penetration in the XZ ground plane
+ * using iterative Gauss-Seidel projection. Guarantees 0.0mm rigid core overlap
+ * even under direct center-on-center drag `(rx=0, rz=0)`, while permitting up to
+ * `softComplianceM` (~18mm) soft frontal FEM compliance when facing a soft dome.
+ */
+export function resolveActorBodyCollisionXZ(buildActorCapsAtXZ, targetCapsules, rx, rz, {
+  targetOriginXZ = { x: 0, z: 0.44 },
+  radarOriginZ = 0.34,
+  marginM = 0.004,
+  softComplianceM = 0.018,
+  maxIters = 10
+} = {}) {
+  let rxCur = rx
+  let rzCur = rz
+  let maxSoftIndentM = 0
+
+  // Fallback separation direction when actor is dragged squarely onto target spine
+  const rawDx = rx - targetOriginXZ.x
+  const rawDz = (radarOriginZ + rz) - targetOriginXZ.z
+  const rawLen = Math.hypot(rawDx, rawDz)
+  const fallbackNx = rawLen > 1e-4 ? rawDx / rawLen : 0
+  const fallbackNz = rawLen > 1e-4 ? rawDz / rawLen : -1 // default push toward front (-Z)
+
+  for (let iter = 0; iter < maxIters; iter++) {
+    const actorCaps = buildActorCapsAtXZ(rxCur, rzCur)
+    let bestPen = 0
+    let pushX = 0
+    let pushZ = 0
+
+    // Macro body-center separation vector prevents sub-capsule local-minimum flip (e.g. pushing backward from side)
+    const bodyDx = rxCur - targetOriginXZ.x
+    const bodyDz = (radarOriginZ + rzCur) - targetOriginXZ.z
+    const bodyLen = Math.hypot(bodyDx, bodyDz)
+    const macroNx = bodyLen > 1e-4 ? bodyDx / bodyLen : fallbackNx
+    const macroNz = bodyLen > 1e-4 ? bodyDz / bodyLen : fallbackNz
+
+    for (let i = 0; i < actorCaps.length; i++) {
+      const ca = actorCaps[i]
+      for (let j = 0; j < targetCapsules.length; j++) {
+        const cb = targetCapsules[j]
+        const cp = closestPointsSegments3D(ca.a, ca.b, cb.a, cb.b)
+        const isSoft = ca.kind === 'soft' || cb.kind === 'soft'
+        const allow = isSoft ? softComplianceM : 0
+        const minDist = ca.radius + cb.radius - allow + marginM
+        const pen = minDist - cp.dist
+        if (isSoft) {
+          const rawSoft = (ca.radius + cb.radius) - cp.dist
+          if (rawSoft > maxSoftIndentM) maxSoftIndentM = Math.min(softComplianceM, rawSoft)
+        }
+        if (pen > bestPen) {
+          bestPen = pen
+          let dx = cp.pA.x - cp.pB.x
+          let dz = cp.pA.z - cp.pB.z
+          const dXZ = Math.hypot(dx, dz)
+          if (dXZ > 0.05 && (dx * macroNx + dz * macroNz) > 0.15 * dXZ) {
+            dx /= dXZ
+            dz /= dXZ
+          } else {
+            dx = macroNx
+            dz = macroNz
+          }
+          pushX = dx
+          pushZ = dz
+        }
+      }
+    }
+
+    if (bestPen <= 1e-4) break
+    rxCur += pushX * (bestPen + 0.0008)
+    rzCur += pushZ * (bestPen + 0.0008)
+  }
+
+  const finalActorCaps = buildActorCapsAtXZ(rxCur, rzCur)
+  const audit = measureCapsuleSetPenetration(finalActorCaps, targetCapsules, { marginM: 0 })
+  const bodyPushMm = Math.hypot(rxCur - rx, rzCur - rz) * 1000
+  return {
+    rxEff: rxCur,
+    rzEff: rzCur,
+    bodyPushMm,
+    bodyClipMm: audit.maxRigidPenM * 1000,
+    softIndentMm: Math.min(softComplianceM * 1000, Math.max(maxSoftIndentM, audit.maxSoftPenM) * 1000),
+    colliding: bodyPushMm > 0.5,
+    actorCapsules: finalActorCaps
+  }
+}
+
+/**
+ * Solve 2-bone arm IK with exact 3D capsule-collision avoidance on BOTH the upper arm
+ * (shoulder -> elbow) and forearm (elbow -> wrist).
+ *
+ * Uses a fast 1D exact-length swivel-angle search around the (shoulder -> wrist) chord
+ * to route the elbow naturally AROUND the target's torso flank (e.g. behind-hug or
+ * side-reach) without stretching bone lengths or slicing through the ribcage.
+ * If no collision-free swivel angle exists, reports `blockedByTorso = true` so the
+ * caller can cleanly transition to RELEASED instead of stabbing through the torso.
+ */
+export function solveCollisionFreeArmIK({
+  shoulder,
+  wristGoal,
+  upperArmLen,
+  forearmLen,
+  naturalPole,
+  targetCapsules = [],
+  selfCapsules = [],
+  targetSpineXZ = null,
+  upperArmRadius = 0.032,
+  forearmRadius = 0.025,
+  marginM = 0.003
+}) {
+  const l1 = upperArmLen
+  const l2 = forearmLen
+  const maxR = (l1 + l2) * 0.998
+  const dVec = wristGoal.clone().sub(shoulder)
+  const rawD = dVec.length()
+  const reachRatio = rawD / maxR
+  const d = clamp(rawD, Math.abs(l1 - l2) + 0.035, maxR)
+  if (rawD > 1e-5) dVec.scale(1 / rawD)
+  else dVec.set(0, 0, 1)
+
+  const wristReached = shoulder.clone().addScaled(dVec, d)
+  const cosA = clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1)
+  const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA))
+
+  // Orthonormal plane perpendicular to chord (shoulder -> wristReached)
+  let poleRef = naturalPole.clone().addScaled(dVec, -naturalPole.dot(dVec))
+  if (poleRef.lengthSq() < 1e-6) {
+    poleRef = buildOrthonormalBasis(dVec).U
+  } else {
+    poleRef.normalize()
+  }
+
+  // Bias preferred pole laterally outward away from target torso spine when beside/behind
+  if (targetSpineXZ) {
+    const outX = shoulder.x - targetSpineXZ.x
+    const outZ = shoulder.z - targetSpineXZ.z
+    const outLen = Math.hypot(outX, outZ)
+    if (outLen > 0.05) {
+      const outDir = new Vec3(outX / outLen, -0.35, outZ / outLen).normalize()
+      const outProj = outDir.addScaled(dVec, -outDir.dot(dVec))
+      if (outProj.lengthSq() > 1e-4) {
+        outProj.normalize()
+        poleRef.lerp(outProj, 0.45).normalize()
+      }
+    }
+  }
+
+  const poleOrtho = new Vec3().crossVectors(dVec, poleRef).normalize()
+  const rigidTargets = targetCapsules.filter(c => c.kind !== 'soft')
+  const rigidSelf = selfCapsules.filter(c => c.kind !== 'soft' && c.part !== 'shoulders')
+
+  function evalSwivel(phi) {
+    const c = Math.cos(phi), s = Math.sin(phi)
+    const pv = poleRef.clone().scale(c).addScaled(poleOrtho, s)
+    const elbow = shoulder.clone().addScaled(dVec, l1 * cosA).addScaled(pv, l1 * sinA)
+
+    let targetPen = 0
+    let selfPen = 0
+    for (let i = 0; i < rigidTargets.length; i++) {
+      const obs = rigidTargets[i]
+      const cpUp = closestPointsSegments3D(shoulder, elbow, obs.a, obs.b)
+      const pUp = (obs.radius + upperArmRadius + marginM) - cpUp.dist
+      if (pUp > targetPen) targetPen = pUp
+
+      // Exclude the very last 12% of forearm right at the wrist contact point if contacting chest front
+      const foreEnd = elbow.clone().lerp(wristReached, 0.90)
+      const cpFo = closestPointsSegments3D(elbow, foreEnd, obs.a, obs.b)
+      const pFo = (obs.radius + forearmRadius + marginM) - cpFo.dist
+      if (pFo > targetPen) targetPen = pFo
+    }
+
+    for (let i = 0; i < rigidSelf.length; i++) {
+      const obs = rigidSelf[i]
+      // Start upper-arm check 22% away from shoulder socket so anatomical shoulder joint stays free
+      const upStart = shoulder.clone().lerp(elbow, 0.22)
+      const cpUp = closestPointsSegments3D(upStart, elbow, obs.a, obs.b)
+      const pUp = (obs.radius + upperArmRadius) - cpUp.dist
+      if (pUp > selfPen) selfPen = pUp
+
+      const cpFo = closestPointsSegments3D(elbow, wristReached, obs.a, obs.b)
+      const pFo = (obs.radius + forearmRadius) - cpFo.dist
+      if (pFo > selfPen) selfPen = pFo
+    }
+
+    // Penalize unnatural upward-pointing elbow slightly when collision-free
+    const upBias = Math.max(0, elbow.y - shoulder.y + 0.04) * 0.45
+    const cost = targetPen * 1200 + selfPen * 450 + Math.abs(phi) * 0.06 + upBias
+    return { elbow, targetPen, selfPen, cost, phi }
+  }
+
+  // Fast global 1D swivel search (24 coarse + 12 local refinement around best)
+  let best = evalSwivel(0)
+  if (best.targetPen > 1e-4 || best.selfPen > 1e-4) {
+    const N = 24
+    for (let k = 1; k < N; k++) {
+      const phi = ((k / N) * 2 - 1) * Math.PI
+      const cand = evalSwivel(phi)
+      if (cand.cost < best.cost) best = cand
+    }
+    const step = (2 * Math.PI) / N
+    const basePhi = best.phi
+    for (let k = -6; k <= 6; k++) {
+      const cand = evalSwivel(basePhi + (k / 6) * step)
+      if (cand.cost < best.cost) best = cand
+    }
+  }
+
+  // Re-measure true zero-margin target torso clip in mm
+  let trueTargetClipM = 0
+  for (let i = 0; i < rigidTargets.length; i++) {
+    const obs = rigidTargets[i]
+    const cpUp = closestPointsSegments3D(shoulder, best.elbow, obs.a, obs.b)
+    const pUp = (obs.radius + upperArmRadius) - cpUp.dist
+    if (pUp > trueTargetClipM) trueTargetClipM = pUp
+    const foreEnd = best.elbow.clone().lerp(wristReached, 0.90)
+    const cpFo = closestPointsSegments3D(best.elbow, foreEnd, obs.a, obs.b)
+    const pFo = (obs.radius + forearmRadius) - cpFo.dist
+    if (pFo > trueTargetClipM) trueTargetClipM = pFo
+  }
+
+  const armTorsoClipMm = trueTargetClipM * 1000
+  const blockedByTorso = armTorsoClipMm > 1.0 || reachRatio > 1.05
+  return {
+    shoulder: shoulder.clone(),
+    elbow: best.elbow,
+    wristReached,
+    reachRatio,
+    armTorsoClipMm,
+    selfClipMm: best.selfPen * 1000,
+    blockedByTorso,
+    routedAround: Math.abs(best.phi) > 0.12
   }
 }

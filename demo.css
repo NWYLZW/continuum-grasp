@@ -228,6 +228,11 @@ h1 {
   color: #e0f2fe;
   background: rgba(2, 132, 199, 0.24);
 }
+.coll-toggle.active {
+  border-color: rgba(52, 211, 153, 0.65);
+  color: #d1fae5;
+  background: rgba(16, 185, 129, 0.22);
+}
 
 .leg-item { display: inline-flex; align-items: center; gap: 4px; }
 .swatch { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }

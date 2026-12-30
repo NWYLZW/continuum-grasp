@@ -39,7 +39,10 @@ import {
   analyzeCylinderGrip,
   computeDomeContactPose,
   applyDomeContactFingers,
-  solveBilateralHandHold
+  solveBilateralHandHold,
+  buildBodyCollisionCapsules,
+  resolveActorBodyCollisionXZ,
+  solveCollisionFreeArmIK
 } from './src/index.js'
 
 const urlParams = new URLSearchParams(window.location.search)
@@ -60,6 +63,7 @@ const ui = {
   modeCards: Array.from(document.querySelectorAll('.mode-card')),
   interactBtns: Array.from(document.querySelectorAll('.it-btn')),
   skelToggleBtn: document.getElementById('skelToggleBtn'),
+  collToggleBtn: document.getElementById('collToggleBtn'),
   tubeHandsBar: document.getElementById('tubeHandsBar'),
   tubeHandsBtns: Array.from(document.querySelectorAll('.th-btn')),
   autoMotion: document.getElementById('autoMotion'),
@@ -182,11 +186,20 @@ const app = {
   handsMode: '2', // Scenario 2 mode: '1' (1-Hand Smart) | '2' (2-Hand Split) | 'tip' (2H + Tip Rub)
   interactMode: 'smart',
   showSkeleton: !IS_POSTER,
+  showColliders: urlParams.get('coll') === '1',
   auto: !IS_POSTER,
   simTime: IS_POSTER ? 0.68 : 0,
   subModeIdx: 0,
   rx: -0.20,
   rz: -0.35,
+  rxEff: -0.20,
+  rzEff: -0.35,
+  bodyPushMm: 0,
+  bodyClipMm: 0,
+  armTorsoClipMm: 0,
+  softIndentMm: 0,
+  blockedByTorso: false,
+  routedAround: false,
   sq: 0.10,
   px: 0.0,
   py: 0.0,
@@ -391,6 +404,13 @@ if (ui.skelToggleBtn) {
     ui.skelToggleBtn.classList.toggle('active', app.showSkeleton)
   })
 }
+if (ui.collToggleBtn) {
+  ui.collToggleBtn.classList.toggle('active', app.showColliders)
+  ui.collToggleBtn.addEventListener('click', () => {
+    app.showColliders = !app.showColliders
+    ui.collToggleBtn.classList.toggle('active', app.showColliders)
+  })
+}
 ui.autoMotion.addEventListener('change', () => { app.auto = ui.autoMotion.checked; scheduleUrlSync() })
 ui.resetPoseBtn.addEventListener('click', () => {
   app.auto = true; ui.autoMotion.checked = true; selectScenario(app.scenario, true)
@@ -439,7 +459,6 @@ function updateRadarFromEvent(e) {
   let nz = ((e.clientY - rect.top - cy) / rMaxPx) * RADAR_MAX_R
   const d = Math.hypot(nx, nz)
   if (d > RADAR_MAX_R) { nx = (nx / d) * RADAR_MAX_R; nz = (nz / d) * RADAR_MAX_R }
-  if (d < 0.14 && d > 1e-4) { nx = (nx / d) * 0.14; nz = (nz / d) * 0.14 }
   pauseAuto()
   app.rx = nx; app.rz = nz
   scheduleUrlSync()
@@ -483,8 +502,25 @@ function drawRadar() {
   rctx.fillText('FRONT (-Z)', 8, 13)
   rctx.fillText('REAR (+Z)', w - 58, h - 5)
 
-  const ax = cx + toPx(app.rx), ay = cy + toPx(app.rz)
-  const distM = Math.hypot(app.rx, app.rz), inReach = distM <= 0.62
+  const rawX = cx + toPx(app.rx), rawY = cy + toPx(app.rz)
+  const effRx = Number.isFinite(app.rxEff) ? app.rxEff : app.rx
+  const effRz = Number.isFinite(app.rzEff) ? app.rzEff : app.rz
+  const ax = cx + toPx(effRx), ay = cy + toPx(effRz)
+  const distM = Math.hypot(effRx, effRz), inReach = distM <= 0.64 && !app.blockedByTorso
+
+  // When 3D body collision barrier pushes actor back, show amber ghost target + push arrow!
+  if (app.bodyPushMm > 0.5) {
+    rctx.save()
+    rctx.strokeStyle = 'rgba(251, 191, 36, 0.80)'
+    rctx.fillStyle = 'rgba(239, 68, 68, 0.24)'
+    rctx.lineWidth = 1.4
+    rctx.setLineDash([2, 2])
+    rctx.beginPath(); rctx.arc(rawX, rawY, 6.0, 0, Math.PI * 2); rctx.fill(); rctx.stroke()
+    rctx.setLineDash([])
+    rctx.strokeStyle = '#fbbf24'; rctx.lineWidth = 1.8
+    rctx.beginPath(); rctx.moveTo(rawX, rawY); rctx.lineTo(ax, ay); rctx.stroke()
+    rctx.restore()
+  }
 
   rctx.save()
   rctx.strokeStyle = inReach ? (app.lastActiveSide === 'L' ? '#38bdf8' : '#c084fc') : '#fb7185'
@@ -493,17 +529,18 @@ function drawRadar() {
   rctx.restore()
 
   rctx.save()
-  rctx.shadowColor = inReach ? '#38bdf8' : '#fb7185'; rctx.shadowBlur = 12
+  rctx.shadowColor = app.bodyPushMm > 0.5 ? '#fbbf24' : (inReach ? '#38bdf8' : '#fb7185'); rctx.shadowBlur = 12
   rctx.fillStyle = inReach ? '#38bdf8' : '#fb7185'
   rctx.beginPath(); rctx.arc(ax, ay, 7.2, 0, Math.PI * 2); rctx.fill()
-  rctx.strokeStyle = '#ffffff'; rctx.lineWidth = 1.8; rctx.stroke()
+  rctx.strokeStyle = app.bodyPushMm > 0.5 ? '#fde047' : '#ffffff'; rctx.lineWidth = 1.8; rctx.stroke()
   rctx.restore()
 
   rctx.fillStyle = '#050811'; rctx.font = '800 8.5px ui-monospace, monospace'
   rctx.textAlign = 'center'; rctx.textBaseline = 'middle'
   rctx.fillText(app.lastActiveSide || '·', ax, ay + 0.5)
   rctx.textAlign = 'left'; rctx.textBaseline = 'alphabetic'
-  ui.radarReadout.textContent = `rx ${app.rx >= 0 ? '+' : ''}${app.rx.toFixed(2)}m · rz ${app.rz >= 0 ? '+' : ''}${app.rz.toFixed(2)}m · ${Math.round(distM * 100)}cm`
+  const pushTag = app.bodyPushMm > 0.5 ? ` · push +${Math.round(app.bodyPushMm)}mm` : ''
+  ui.radarReadout.textContent = `rx ${effRx >= 0 ? '+' : ''}${effRx.toFixed(2)}m · rz ${effRz >= 0 ? '+' : ''}${effRz.toFixed(2)}m${pushTag || ` · ${Math.round(distM * 100)}cm`}`
 }
 
 // ── 2. Posture Height + 2D Traction/Squeeze Pad ───────────────────
@@ -1299,6 +1336,42 @@ function drawRing3D(cam, center, axis, radiusX, radiusY, uVec, vVec, color, widt
   ctx.stroke(); ctx.restore()
 }
 
+function drawCapsuleWire(cam, a, b, radius, color, alpha = 0.65) {
+  const axis = b.clone().sub(a)
+  const len = axis.length()
+  const dir = len > 1e-4 ? axis.scale(1 / len) : new Vec3(0, 1, 0)
+  const { U, V } = buildOrthonormalBasis(dir)
+  drawRing3D(cam, a, dir, radius, radius, U, V, color, 1.2, alpha)
+  if (len > 0.008) {
+    drawRing3D(cam, b, dir, radius, radius, U, V, color, 1.2, alpha)
+    drawRing3D(cam, a.clone().lerp(b, 0.5), dir, radius, radius, U, V, color, 1.0, alpha * 0.75)
+    for (let k = 0; k < 4; k++) {
+      const ang = (k / 4) * Math.PI * 2
+      const off = U.clone().scale(Math.cos(ang) * radius).addScaled(V, Math.sin(ang) * radius)
+      drawSeg(cam, a.clone().add(off), b.clone().add(off), color, 1.0, alpha * 0.7)
+    }
+  } else {
+    drawRing3D(cam, a, U, radius, radius, dir, V, color, 1.1, alpha * 0.7)
+  }
+}
+
+function drawCollidersOverlay(cam, actorCaps = [], targetCaps = [], activeArm = null) {
+  if (!app.showColliders || IS_POSTER) return
+  for (let i = 0; i < targetCaps.length; i++) {
+    const c = targetCaps[i]
+    drawCapsuleWire(cam, c.a, c.b, c.radius, c.kind === 'soft' ? '#f472b6' : '#fbbf24', c.kind === 'soft' ? 0.55 : 0.62)
+  }
+  for (let i = 0; i < actorCaps.length; i++) {
+    const c = actorCaps[i]
+    drawCapsuleWire(cam, c.a, c.b, c.radius, '#34d399', 0.55)
+  }
+  if (activeArm) {
+    const col = activeArm.blockedByTorso ? '#fb7185' : '#38bdf8'
+    drawCapsuleWire(cam, activeArm.shoulder, activeArm.elbow, 0.032, col, 0.75)
+    drawCapsuleWire(cam, activeArm.elbow, activeArm.wristReached || activeArm.wristGoal, 0.025, col, 0.75)
+  }
+}
+
 function drawStudioGrid(cam, y = 0.44) {
   for (let i = -5; i <= 5; i++) {
     const v = i * 0.16
@@ -1330,9 +1403,10 @@ function solve2BoneElbow(rig, side, wristPos, pole) {
   }
 }
 
-function placeActorFromRadar(rig, rx, rz, sq, extraPitchRad = 0, extraRollRad = 0) {
+function placeActorFromRadar(rig, rx, rz, sq, extraPitchRad = 0, extraRollRad = 0, faceZ = TARGET_ORIGIN.z) {
   const wx = rx, wz = TARGET_ORIGIN.z + rz, wy = lerp(1.26, 0.82, clamp(sq, 0, 1))
-  const yaw = Math.atan2(-rx, -rz)
+  const dzFace = faceZ - wz
+  const yaw = Math.hypot(-wx, dzFace) > 1e-4 ? Math.atan2(-wx, dzFace) : 0
   const q = new Quat().setFromAxisAngle(new Vec3(0, 1, 0), yaw)
     .multiply(new Quat().setFromAxisAngle(new Vec3(1, 0, 0), extraPitchRad + sq * 0.16))
     .multiply(new Quat().setFromAxisAngle(new Vec3(0, 0, 1), extraRollRad)).normalize()
@@ -1405,6 +1479,14 @@ function stepAndRender(dt) {
   const sceneQuads = []
   let solveMs = 0
   let clipMm = 0, jumpDeg = 0, stateText = 'CUP (R)', metricText = '', invariantText = ''
+  app.rxEff = app.rx
+  app.rzEff = app.rz
+  app.bodyPushMm = 0
+  app.bodyClipMm = 0
+  app.armTorsoClipMm = 0
+  app.softIndentMm = 0
+  app.blockedByTorso = false
+  app.routedAround = false
 
   if (app.scenario === 'dome') {
     const mode = SCENARIO_META.dome.subModes[app.subModeIdx]
@@ -1416,8 +1498,6 @@ function stepAndRender(dt) {
     }
 
     const phase = IS_POSTER ? Math.PI * 0.5 : (t * 2.1 + 1.2)
-    placeActorFromRadar(app.rigA, app.rx, app.rz, app.sq)
-
     const tSolve0 = performance.now()
     const domeLeft = createDomeTarget({
       center: new Vec3(isCup ? -0.071 : 0.0, isCup ? 1.060 : 1.12, 0.352),
@@ -1432,7 +1512,53 @@ function stepAndRender(dt) {
       mode: 'cup_squeeze', squeezeStrength: clamp(force * 0.85, 0.2, 1.0)
     })
 
-    const wantSide = (app.rx + app.px * 0.10) > 0.03 ? 'L' : (app.rx + app.px * 0.10) < -0.03 ? 'R' : app.domeActiveSide
+    // 1. Real 3D Multi-Capsule Actor <-> Target Body Clearance (Ericson 5.1.9)
+    const targetCaps = isCup
+      ? buildBodyCollisionCapsules(extractChestFrame(app.rigTarget), {
+          upperOnly: true,
+          includeSoftBust: true,
+          bustCenters: [domeLeft.center, domeRight.center],
+          bustRadius: domeLeft.radius
+        })
+      : []
+
+    let actorCaps = []
+    if (isCup && !IS_POSTER) {
+      const bodyRes = resolveActorBodyCollisionXZ(
+        (rxC, rzC) => {
+          placeActorFromRadar(app.rigA, rxC, rzC, app.sq, 0, 0, 0.44)
+          return buildBodyCollisionCapsules(extractChestFrame(app.rigA), { sq: app.sq })
+        },
+        targetCaps,
+        app.rx,
+        app.rz,
+        {
+          targetOriginXZ: { x: 0, z: 0.44 },
+          radarOriginZ: TARGET_ORIGIN.z,
+          marginM: 0.005,
+          softComplianceM: 0.018
+        }
+      )
+      app.rxEff = bodyRes.rxEff
+      app.rzEff = bodyRes.rzEff
+      app.bodyPushMm = bodyRes.bodyPushMm
+      app.bodyClipMm = bodyRes.bodyClipMm
+      app.softIndentMm = bodyRes.softIndentMm
+      actorCaps = bodyRes.actorCapsules
+      placeActorFromRadar(app.rigA, app.rxEff, app.rzEff, app.sq, 0, 0, 0.44)
+    } else {
+      placeActorFromRadar(app.rigA, app.rx, app.rz, app.sq, 0, 0, 0.44)
+      actorCaps = buildBodyCollisionCapsules(extractChestFrame(app.rigA), { sq: app.sq })
+    }
+
+    // Behind the target (world z > target spine 0.44), actor faces -Z so the OUTER flanking arm flips (L on -X flank, R on +X flank)!
+    const actorWorldZ = TARGET_ORIGIN.z + app.rzEff
+    const isBehindTarget = isCup && actorWorldZ > 0.46
+    const sideCoord = app.rxEff + app.px * 0.10
+    const wantDomeSide = sideCoord > 0.03 ? 'right' : sideCoord < -0.03 ? 'left' : (app.domeActiveSide === 'L' ? (isBehindTarget ? 'left' : 'right') : (isBehindTarget ? 'right' : 'left'))
+    const wantSide = isBehindTarget
+      ? (wantDomeSide === 'left' ? 'L' : 'R')
+      : (wantDomeSide === 'left' ? 'R' : 'L')
     if (wantSide !== app.domeActiveSide) {
       if (app.greedyFsm) {
         app.domeActiveSide = wantSide
@@ -1447,25 +1573,68 @@ function stepAndRender(dt) {
     }
 
     const activeSide = app.domeActiveSide
-    const activeDome = isCup ? (activeSide === 'R' ? domeLeft : domeRight) : domeLeft
+    const activeDome = isCup
+      ? (isBehindTarget
+          ? (activeSide === 'L' ? domeLeft : domeRight)
+          : (activeSide === 'R' ? domeLeft : domeRight))
+      : domeLeft
     app.lastActiveSide = activeSide
 
-    const steeredDome = createDomeTarget({
+    const makeSteeredDome = (lateralFlankBias = 0) => createDomeTarget({
       center: activeDome.center,
       normal: activeDome.normal.clone()
-        .addScaled(activeDome.across, clamp(app.px * 0.44, -0.44, 0.44))
+        .addScaled(activeDome.across, clamp(app.px * 0.44 + lateralFlankBias, -0.82, 0.82))
         .addScaled(activeDome.vertical, clamp(app.py * 0.44, -0.44, 0.44)).normalize(),
       radius: activeDome.radius, softness: activeDome.softness,
       surfaceOffset: activeDome.surfaceOffset, mode: activeDome.mode, squeezeStrength: activeDome.squeezeStrength
     })
 
-    const pose = computeDomeContactPose(app.rigA, activeSide, steeredDome, {
-      pattern: mode, phase, pressure: force,
-      temporal: useTemporal ? { dt, state: app.temporal.dome } : null
-    })
-    const armIK = solve2BoneElbow(app.rigA, activeSide, pose.wristGoal, pose.pole)
-    const outOfReach = armIK.reachRatio > 1.05 || Math.hypot(app.rx, app.rz) > 0.64
+    // 2. 3D Arm-Around-Torso Routing & Forearm Capsule Clearance (Behind-Hug & Side-Reach!)
+    const solveDomeArm = (domeObj, useTemp) => {
+      const p = computeDomeContactPose(app.rigA, activeSide, domeObj, {
+        pattern: mode, phase, pressure: force,
+        temporal: useTemp ? { dt, state: app.temporal.dome } : null
+      })
+      const clav = computeClavicleKinematics(app.rigA, activeSide, p.wristGoal, 1.0)
+      const ik = solveCollisionFreeArmIK({
+        shoulder: clav.shLive,
+        wristGoal: p.wristGoal,
+        upperArmLen: app.rigA.upperArmLen,
+        forearmLen: app.rigA.forearmLen,
+        naturalPole: p.pole,
+        targetCapsules: isCup ? targetCaps : [],
+        selfCapsules: actorCaps,
+        targetSpineXZ: isCup ? { x: 0, z: 0.44 } : null,
+        upperArmRadius: 0.032,
+        forearmRadius: 0.025,
+        marginM: 0.003
+      })
+      return { pose: p, armIK: ik, dome: domeObj }
+    }
+
+    // When actor stands beside or behind target, steer approach smoothly onto the outer lateral flank!
+    // Note: dome.across = up x normal ≈ (-1, 0, 0), so +across points toward -X (domeLeft's outer flank)!
+    const behindBlend = isCup ? clamp((actorWorldZ - 0.28) / 0.26, 0, 1) : 0
+    const outerAcrossSign = activeDome === domeLeft ? 1 : -1
+    let sol = solveDomeArm(makeSteeredDome(behindBlend * 0.46 * outerAcrossSign), useTemporal)
+
+    // If torso still blocks the straight chord (e.g. behind-hug wrap), search deeper outer-flank approach angles!
+    if (isCup && sol.armIK.blockedByTorso && sol.armIK.reachRatio <= 1.08) {
+      for (const extraBias of [0.62, 0.78, 0.30]) {
+        const alt = solveDomeArm(makeSteeredDome(extraBias * outerAcrossSign), false)
+        if (!alt.armIK.blockedByTorso) { sol = alt; break }
+      }
+    }
+
+    const steeredDome = sol.dome
+    const pose = sol.pose
+    const armIK = sol.armIK
+    const blockedByTorso = isCup && armIK.armTorsoClipMm > 1.0
+    const outOfReach = armIK.reachRatio > 1.05 || Math.hypot(app.rxEff, app.rzEff) > 0.66 || blockedByTorso
     app.domeReachRelease = outOfReach
+    app.blockedByTorso = blockedByTorso
+    app.routedAround = !outOfReach && armIK.routedAround
+    app.armTorsoClipMm = outOfReach ? 0 : armIK.armTorsoClipMm
     app.lastGrabHandleWorld.copy(steeredDome.apex)
 
     const squeezeBase = isCup
@@ -1484,7 +1653,8 @@ function stepAndRender(dt) {
         phase, cupping: isCup ? 1.02 : 0.72,
         temporal: useTemporal ? { dt, state: app.temporal.dome } : null
       })
-      clipMm = rep.domeClipMm; palmClr = rep.palmClearMm
+      clipMm = Math.max(rep.domeClipMm, app.bodyClipMm, app.armTorsoClipMm)
+      palmClr = rep.palmClearMm
       jumpDeg = measureMaxJump(app.prevAngles[activeSide], hs.appliedAngles)
       app.prevAngles[activeSide] = { ...hs.appliedAngles }
 
@@ -1504,6 +1674,8 @@ function stepAndRender(dt) {
         if (ch.key === 'index') indexTipPt = surfTip
       }
       webCenter = thumbTipPt && indexTipPt ? thumbTipPt.clone().lerp(indexTipPt, 0.5) : null
+    } else {
+      clipMm = app.bodyClipMm
     }
     solveMs = performance.now() - tSolve0
 
@@ -1544,16 +1716,21 @@ function stepAndRender(dt) {
     if (!IS_POSTER) {
       const actColor = activeSide === 'L' ? '#38bdf8' : '#c084fc'
       drawSkeletonOverlay(cam, actorSkel, outOfReach ? [] : [{ arm: armIK, handState: hs, color: actColor }], actColor)
+      drawCollidersOverlay(cam, actorCaps, targetCaps, outOfReach ? null : armIK)
       drawGrabRingHint(cam, steeredDome.apex)
     }
     for (let i = 0; i < sensorPts.length; i++) drawSensorProbe(cam, sensorPts[i], clamp(0.65 + 0.35 * squeezePulse, 0.5, 1.0))
 
     const depthMm = (15.5 * squeezePulse).toFixed(1)
-    stateText = outOfReach ? 'RELEASED' : `${isCup ? 'CUP' : 'PAT'} (${activeSide})`
-    metricText = outOfReach ? `reach ${Math.round(armIK.reachRatio * 100)}%` : `${depthMm}mm Δu`
-    invariantText = outOfReach
-      ? `Out of reach (${Math.round(armIK.reachRatio * 100)}%) · drag radar dot closer to re-engage`
-      : `Continuous FEM ${activeSide === 'R' ? 'Left' : 'Right'} · palm +${palmClr.toFixed(1)}mm · strain=${depthMm}mm`
+    const pushNote = app.bodyPushMm > 0.5 ? ` · bodyPush:+${Math.round(app.bodyPushMm)}mm` : ''
+    const wrapNote = app.routedAround ? ' · wrap-IK' : ''
+    stateText = blockedByTorso ? 'RELEASED' : outOfReach ? 'RELEASED' : `${isCup ? 'CUP' : 'PAT'} (${activeSide})`
+    metricText = blockedByTorso ? 'torso guard' : outOfReach ? `reach ${Math.round(armIK.reachRatio * 100)}%` : `${depthMm}mm Δu`
+    invariantText = blockedByTorso
+      ? `Torso guard RELEASED · bodyClip=${app.bodyClipMm.toFixed(1)}mm · armClip=0.0mm${pushNote}`
+      : outOfReach
+        ? `Out of reach (${Math.round(armIK.reachRatio * 100)}%) · bodyClip=${app.bodyClipMm.toFixed(1)}mm${pushNote}`
+        : `FEM ${activeDome === domeLeft ? 'Left' : 'Right'} · bodyClip=${app.bodyClipMm.toFixed(1)}mm · armClip=${app.armTorsoClipMm.toFixed(1)}mm${pushNote}${wrapNote}`
   } else if (app.scenario === 'dual_tube') {
     drawStudioGrid(cam, 0.44)
     const hMode = app.handsMode
@@ -1766,8 +1943,23 @@ function stepAndRender(dt) {
     const mode = SCENARIO_META.bilateral.subModes[app.subModeIdx]
     const swayRad = t * 1.9 * app.force
     if (app.auto) { app.rx = -0.26 - 0.03 * Math.sin(t * 0.7); app.rz = 0.02 * Math.cos(swayRad) }
-    setRigChestPose(app.rigA, new Vec3(app.rx, lerp(1.25, 0.88, app.sq), app.rz), new Quat().setFromAxisAngle(new Vec3(0, 1, 0), degToRad(14)))
     setRigChestPose(app.rigB, new Vec3(0.26, 1.24, -0.02 * Math.cos(swayRad)), new Quat().setFromAxisAngle(new Vec3(0, 1, 0), degToRad(-14)))
+    const capsB = buildBodyCollisionCapsules(extractChestFrame(app.rigB), { sq: 0 })
+    const bRes = resolveActorBodyCollisionXZ(
+      (rxC, rzC) => {
+        setRigChestPose(app.rigA, new Vec3(rxC, lerp(1.25, 0.88, app.sq), rzC), new Quat().setFromAxisAngle(new Vec3(0, 1, 0), degToRad(14)))
+        return buildBodyCollisionCapsules(extractChestFrame(app.rigA), { sq: app.sq })
+      },
+      capsB,
+      app.rx,
+      app.rz,
+      { targetOriginXZ: { x: 0.26, z: -0.02 * Math.cos(swayRad) }, radarOriginZ: 0, marginM: 0.005, softComplianceM: 0 }
+    )
+    app.rxEff = bRes.rxEff
+    app.rzEff = bRes.rzEff
+    app.bodyPushMm = bRes.bodyPushMm
+    app.bodyClipMm = bRes.bodyClipMm
+    setRigChestPose(app.rigA, new Vec3(app.rxEff, lerp(1.25, 0.88, app.sq), app.rzEff), new Quat().setFromAxisAngle(new Vec3(0, 1, 0), degToRad(14)))
     const swayOff = app.auto ? new Vec3(0.03 * Math.sin(swayRad * 0.5), 0.03 * Math.cos(swayRad), 0.06 * Math.sin(swayRad)) : new Vec3(app.px * 0.14, app.py * 0.14, 0.05)
 
     const tSolve0 = performance.now()
@@ -1790,6 +1982,7 @@ function stepAndRender(dt) {
     }
     drawSkeletonOverlay(cam, skelA, [{ arm: res.armA, handState: res.handStateA, color: '#38bdf8' }], '#38bdf8')
     drawSkeletonOverlay(cam, skelB, [{ arm: res.armB, handState: res.handStateB, color: '#c084fc' }], '#c084fc')
+    drawCollidersOverlay(cam, bRes.actorCapsules, capsB, res.armA)
     drawSensorProbe(cam, res.midpointWorld, 1.0)
     drawGrabRingHint(cam, res.midpointWorld)
 
@@ -1956,8 +2149,17 @@ window.__CONTINUUM_DEMO__ = {
     handsMode: app.handsMode,
     auto: app.auto,
     showSkeleton: app.showSkeleton,
+    showColliders: app.showColliders,
     rx: +app.rx.toFixed(3),
     rz: +app.rz.toFixed(3),
+    rxEff: +app.rxEff.toFixed(3),
+    rzEff: +app.rzEff.toFixed(3),
+    bodyPushMm: +app.bodyPushMm.toFixed(2),
+    bodyClipMm: +app.bodyClipMm.toFixed(2),
+    armTorsoClipMm: +app.armTorsoClipMm.toFixed(2),
+    softIndentMm: +app.softIndentMm.toFixed(2),
+    blockedByTorso: app.blockedByTorso,
+    routedAround: app.routedAround,
     sq: +app.sq.toFixed(2),
     px: +app.px.toFixed(2),
     py: +app.py.toFixed(2),
