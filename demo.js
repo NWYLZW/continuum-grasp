@@ -30,25 +30,29 @@ import {
   computeSafeSlideRange,
   applySoftStopSlide,
   createCompliantTubeSim,
+  computeDomeContactPose,
+  applyDomeContactFingers,
+  solveBilateralHandHold
+} from './src/index.js?v=7'
+import {
+  createCanonicalHandRig,
+  initWorldHandState,
+  wrapCylinderAnatomical,
+  analyzeCylinderGrip
+} from './src/anatomical-hand.js?v=7'
+import {
   createActorRig,
   setRigChestPose,
   extractChestFrame,
   computeClavicleKinematics,
   createDynamicGraspFSM,
-  createDualHandCoordinator,
-  createCanonicalHandRig,
-  initWorldHandState,
-  wrapCylinderAnatomical,
-  analyzeCylinderGrip,
-  computeDomeContactPose,
-  applyDomeContactFingers,
-  solveBilateralHandHold
-} from './src/index.js?v=6'
+  createDualHandCoordinator
+} from './src/grasp-fsm.js?v=7'
 import {
   buildBodyCollisionCapsules,
   resolveActorBodyCollisionXZ,
   solveCollisionFreeArmIK
-} from './src/contact-target.js?v=6'
+} from './src/contact-target.js?v=7'
 
 const urlParams = new URLSearchParams(window.location.search)
 const IS_POSTER = urlParams.get('poster') === '1'
@@ -65,6 +69,16 @@ const sctx = sparkCanvas.getContext('2d')
 
 const ui = {
   stageBadgeText: document.getElementById('stageBadgeText'),
+  hudState: document.getElementById('hudState'),
+  hudClip: document.getElementById('hudClip'),
+  hudMs: document.getElementById('hudMs'),
+  camPresetBtns: Array.from(document.querySelectorAll('#camPresetBtns .seg-btn')),
+  leftPanel: document.getElementById('leftPanel'),
+  rightPanel: document.getElementById('rightPanel'),
+  toggleLeftPanel: document.getElementById('toggleLeftPanel'),
+  toggleRightPanel: document.getElementById('toggleRightPanel'),
+  reopenLeftPanel: document.getElementById('reopenLeftPanel'),
+  reopenRightPanel: document.getElementById('reopenRightPanel'),
   modeCards: Array.from(document.querySelectorAll('.mode-card')),
   interactBtns: Array.from(document.querySelectorAll('.it-btn')),
   skelToggleBtn: document.getElementById('skelToggleBtn'),
@@ -127,7 +141,7 @@ function femRGB(tRaw) {
 // ── Scenario Metadata & Camera Presets ────────────────────────────
 const SCENARIO_META = {
   dome: {
-    title: 'Soft-Dome Cup & Squish · Continuous FEM Torso Shell',
+    title: 'Soft-Dome Cup',
     padAction: 'Squeeze Pad',
     forceLabel: 'Squeeze',
     cbarLabel: 'FEM Surface Displacement |Δu|',
@@ -137,10 +151,10 @@ const SCENARIO_META = {
     subLabels: { cup_squeeze: 'Cup Squish', pat: 'Head Pat' },
     cam: IS_POSTER
       ? { yaw: 2.66, pitch: 0.13, dist: 0.58, target: new Vec3(0.148, 1.062, 0.372) }
-      : { yaw: 2.42, pitch: 0.15, dist: 0.94, target: new Vec3(-0.075, 1.065, 0.23) }
+      : { yaw: 2.42, pitch: 0.14, dist: 1.12, target: new Vec3(-0.075, 1.065, 0.23) }
   },
   dual_tube: {
-    title: 'Elastic Tube · 1H Smart / 2H Split / Tip Rub FEM',
+    title: 'Elastic Tube',
     padAction: 'Tube 3D Pull',
     forceLabel: 'Speed',
     cbarLabel: 'Radial Compression Strain',
@@ -148,10 +162,10 @@ const SCENARIO_META = {
     defaults: { rx: 0.0, rz: -0.34, sq: 0.08, px: 0.0, py: 0.0, force: 1.05 },
     subModes: ['alternate', 'sync', 'hold_lower'],
     subLabels: { alternate: 'Alternate', sync: 'Sync', hold_lower: 'Hold Lower' },
-    cam: { yaw: 0.52, pitch: 0.18, dist: 0.96, target: new Vec3(0, 1.01, 0.24) }
+    cam: { yaw: 0.52, pitch: 0.16, dist: 1.16, target: new Vec3(0, 1.01, 0.24) }
   },
   bilateral: {
-    title: 'Bilateral Hand-Hold & Finger Interlock · H_mid',
+    title: 'Bilateral Hold',
     padAction: 'Midpoint H_mid',
     forceLabel: 'Sway',
     cbarLabel: 'Bilateral Contact Pressure',
@@ -159,27 +173,27 @@ const SCENARIO_META = {
     defaults: { rx: -0.26, rz: 0.0, sq: 0.0, px: 0.0, py: 0.0, force: 1.0 },
     subModes: ['finger_interlock', 'palm_hold'],
     subLabels: { finger_interlock: 'Interlock', palm_hold: 'Palm Hold' },
-    cam: { yaw: 0.28, pitch: 0.16, dist: 1.06, target: new Vec3(0, 1.02, 0.08) }
+    cam: { yaw: 0.28, pitch: 0.15, dist: 1.24, target: new Vec3(0, 1.02, 0.08) }
   },
   limb: {
-    title: 'Elliptical Limb SE(3) · Axilla BoundaryWall',
+    title: 'Limb SE(3)',
     padAction: 'SE(3) Pitch/Roll',
     forceLabel: 'Slide',
     cbarLabel: 'Radial Contact Intensity',
     cbarMax: '8 mm',
     defaults: { rx: -0.20, rz: -0.32, sq: 0.05, px: 0.15, py: 0.15, force: 1.0 },
     subModes: null,
-    cam: { yaw: -0.56, pitch: 0.18, dist: 1.04, target: new Vec3(-0.04, 1.06, 0.24) }
+    cam: { yaw: -0.56, pitch: 0.17, dist: 1.20, target: new Vec3(-0.04, 1.06, 0.24) }
   },
   handrail: {
-    title: 'Handrail Auto-Handoff · End-Post BoundaryWalls',
+    title: 'Handrail FSM',
     padAction: 'Slide / Pull',
     forceLabel: 'Grip',
     cbarLabel: 'Grip Contact Field',
     cbarMax: '100 %',
     defaults: { rx: -0.22, rz: -0.34, sq: 0.0, px: 0.0, py: 0.0, force: 1.0 },
     subModes: null,
-    cam: { yaw: 0.42, pitch: 0.20, dist: 1.34, target: new Vec3(0, 1.02, 0.20) }
+    cam: { yaw: 0.42, pitch: 0.18, dist: 1.50, target: new Vec3(0, 1.02, 0.20) }
   }
 }
 
@@ -204,6 +218,8 @@ const app = {
   armTorsoClipMm: 0,
   palmSurfaceGapMm: 0,
   maxFingerSurfaceGapMm: 0,
+  handForwardY: 0,
+  palmInY: 0,
   softIndentMm: 0,
   blockedByTorso: false,
   routedAround: false,
@@ -284,9 +300,9 @@ function setTubeHandsMode(mode, syncUrl = true) {
   if (app.scenario === 'dual_tube') {
     ui.modeToggleBtn.style.display = mode === '2' ? 'inline-flex' : 'none'
     const labelMap = {
-      '1': 'Elastic Tube · 1-Hand Smart Auto L↔R & Palm-Flip',
-      '2': 'Elastic Tube · 2-Hand Split & 68.5mm Gap Guard',
-      'tip': 'Elastic Tube · Barrel Hold + Cupped Dome Tip Rub'
+      '1': 'Elastic Tube · 1H Smart',
+      '2': 'Elastic Tube · 2H Split',
+      'tip': 'Elastic Tube · 2H + Tip'
     }
     ui.stageBadgeText.textContent = labelMap[mode]
   }
@@ -392,6 +408,7 @@ function selectScenario(key, syncUrl = true) {
     ui.modeToggleBtn.style.display = 'none'
   }
   for (const card of ui.modeCards) card.classList.toggle('active', card.dataset.scenario === key)
+  for (const b of ui.camPresetBtns) b.classList.toggle('active', b.dataset.cam === 'overview')
   resetSolvers()
   if (syncUrl) scheduleUrlSync()
 }
@@ -424,6 +441,52 @@ if (ui.collToggleBtn) {
     ui.collToggleBtn.classList.toggle('active', app.showColliders)
   })
 }
+
+function applyCameraPreset(preset) {
+  const base = SCENARIO_META[app.scenario].cam
+  if (preset === 'overview') {
+    app.cam.yaw = base.yaw; app.cam.pitch = base.pitch; app.cam.dist = base.dist; app.cam.target.copy(base.target)
+  } else if (preset === 'closeup') {
+    app.cam.yaw = app.scenario === 'dome' ? 2.52 : base.yaw
+    app.cam.pitch = 0.10
+    app.cam.dist = Math.max(0.54, base.dist * 0.56)
+    app.cam.target.copy(app.lastGrabHandleWorld)
+  } else if (preset === 'side') {
+    app.cam.yaw = app.scenario === 'dome' ? 1.58 : 1.54
+    app.cam.pitch = 0.05
+    app.cam.dist = app.scenario === 'dome' ? 0.78 : base.dist * 0.84
+    app.cam.target.copy(base.target)
+  } else if (preset === 'top') {
+    app.cam.yaw = app.scenario === 'dome' ? Math.PI : 0.0
+    app.cam.pitch = 1.12
+    app.cam.dist = base.dist * 1.08
+    app.cam.target.copy(base.target)
+  }
+  for (const b of ui.camPresetBtns) b.classList.toggle('active', b.dataset.cam === preset)
+}
+for (const btn of ui.camPresetBtns) {
+  btn.addEventListener('click', () => applyCameraPreset(btn.dataset.cam))
+}
+if (ui.toggleLeftPanel && ui.reopenLeftPanel) {
+  ui.toggleLeftPanel.addEventListener('click', () => {
+    ui.leftPanel.classList.add('collapsed')
+    ui.reopenLeftPanel.classList.add('visible')
+  })
+  ui.reopenLeftPanel.addEventListener('click', () => {
+    ui.leftPanel.classList.remove('collapsed')
+    ui.reopenLeftPanel.classList.remove('visible')
+  })
+}
+if (ui.toggleRightPanel && ui.reopenRightPanel) {
+  ui.toggleRightPanel.addEventListener('click', () => {
+    ui.rightPanel.classList.add('collapsed')
+    ui.reopenRightPanel.classList.add('visible')
+  })
+  ui.reopenRightPanel.addEventListener('click', () => {
+    ui.rightPanel.classList.remove('collapsed')
+    ui.reopenRightPanel.classList.remove('visible')
+  })
+}
 ui.autoMotion.addEventListener('change', () => { app.auto = ui.autoMotion.checked; scheduleUrlSync() })
 ui.resetPoseBtn.addEventListener('click', () => {
   app.auto = true; ui.autoMotion.checked = true; selectScenario(app.scenario, true)
@@ -446,7 +509,13 @@ function syncAblationChip(el, activeBad, goodTxt, badTxt) {
   el.classList.toggle('warn', activeBad)
   el.querySelector('.pill').textContent = activeBad ? badTxt : goodTxt
 }
-ui.abBarrier.addEventListener('click', () => { app.hardClip = !app.hardClip; syncAblationChip(ui.abBarrier, app.hardClip, 'SMOOTH', 'CLIP') })
+ui.abBarrier.addEventListener('click', () => {
+  app.hardClip = !app.hardClip
+  syncAblationChip(ui.abBarrier, app.hardClip, 'SMOOTH', 'HARD CLIP')
+  ui.abBarrier.title = app.hardClip
+    ? 'Ablation OFF: hard clamping baseline — causes higher joint jitter'
+    : 'Default ON: C¹ quadratic barrier minimizes joint jumps — click to test HARD CLIP ablation baseline'
+})
 ui.abFsm.addEventListener('click', () => {
   app.greedyFsm = !app.greedyFsm; syncAblationChip(ui.abFsm, app.greedyFsm, 'HYST', 'GREEDY')
   app.fsm = createDynamicGraspFSM({ greedyMode: app.greedyFsm }); app.flickerCount = 0
@@ -1886,18 +1955,20 @@ function stepAndRender(dt) {
 
       const surf = evalFemTorsoPointAndNormal(uAim, vAim)
       const N = surf.normal.clone()
-      const clavEst = computeClavicleKinematics(app.rigA, activeSide, surf.pt, 1.0)
-      const shPos = clavEst.shLive
 
-      // Natural finger-forward tangent F on the true surface: follows forearm approach from shoulder
-      // blended gently upward/medially so fingers drape naturally over the curved teardrop slope!
-      const approach = surf.pt.clone().sub(shPos)
-      if (approach.lengthSq() > 1e-5) approach.normalize()
-      else approach.set(0, 0, 1)
-      const medialUp = surf.tangV.clone().scale(0.68).addScaled(surf.tangU, -0.42 * sideSignDome).normalize()
-      let F = approach.clone().scale(0.62).addScaled(medialUp, 0.52)
+      // Smoothly blend handForward from UPRIGHT (frontal approach, rz <= -0.12: palm heel low,
+      // 4 fingers pointing UPWARD along vertical chest tangent with ~14° gentle cant, thumb on
+      // medial cleavage side!) to MEDIAL-HORIZONTAL (behind-hug approach, rz >= +0.08)!
+      const rawHugT = clamp((app.rzEff - (-0.12)) / (0.08 - (-0.12)), 0, 1)
+      const hugBlend = rawHugT * rawHugT * (3 - 2 * rawHugT)
+      const upProj = new Vec3(0, 1, 0).addScaled(N, -N.y)
+      if (upProj.lengthSq() < 1e-5) upProj.copy(surf.tangV)
+      else upProj.normalize()
+      const fUpright = upProj.clone().scale(0.96).addScaled(surf.tangU, -0.24 * sideSignDome).normalize()
+      const fBehind = surf.tangU.clone().scale(-0.88 * sideSignDome).addScaled(upProj, 0.40).normalize()
+      let F = fUpright.clone().lerp(fBehind, hugBlend)
       F.addScaled(N, -F.dot(N))
-      if (F.lengthSq() < 1e-5) F.copy(surf.tangV)
+      if (F.lengthSq() < 1e-5) F.copy(upProj)
       else F.normalize()
 
       // Seat palm inner pad flush against P_surf (palmHalfThick = 6mm; even at force=0.25 gap <= 0.5mm!)
@@ -1906,11 +1977,12 @@ function stepAndRender(dt) {
         .addScaled(N, palmHalfThick - softPress)
         .addScaled(F, -handRig.palmMidLen * 0.54)
 
+      // Natural downward elbow pole for frontal upright cupping, smoothly swinging outward on behind-hug
       const frA = extractChestFrame(app.rigA)
       const armSign = activeSide === 'L' ? 1 : -1
-      const natPole = frA.left.clone().scale(0.62 * armSign)
-        .addScaled(frA.up, -0.78)
-        .addScaled(frA.forward, -0.15).normalize()
+      const natPole = frA.left.clone().scale(lerp(0.32, 0.78, hugBlend) * armSign)
+        .addScaled(frA.up, lerp(-0.94, -0.58, hugBlend))
+        .addScaled(frA.forward, -0.14).normalize()
 
       const clav = computeClavicleKinematics(app.rigA, activeSide, wristGoal, 1.0)
       const ik = solveCollisionFreeArmIK({
@@ -1983,6 +2055,8 @@ function stepAndRender(dt) {
     app.armTorsoClipMm = outOfReach ? 0 : armIK.armTorsoClipMm
     app.palmSurfaceGapMm = 0
     app.maxFingerSurfaceGapMm = 0
+    app.handForwardY = outOfReach ? 0 : pose.forward.y
+    app.palmInY = outOfReach ? 0 : -pose.normal.y
     app.lastGrabHandleWorld.copy(pose.contactPoint)
 
     // Force controls indentation depth & FEM strain intensity, NOT lifting the hand off the chest!
@@ -2442,6 +2516,7 @@ function stepAndRender(dt) {
 
     const activeArms = []
     let enc = 0
+    let railPalmInY = 0
     for (const sd of ['L', 'R']) {
       const h = res.hands[sd]
       if (h.blend <= 0.04) {
@@ -2457,10 +2532,13 @@ function stepAndRender(dt) {
       if (h.blend > 0.75) {
         const rep = analyzeCylinderGrip(hs, hit)
         clipMm = Math.max(clipMm, rep.maxClipMm); enc = Math.max(enc, rep.enclosureDeg)
+        railPalmInY = -h.normal.y
         jumpDeg = Math.max(jumpDeg, measureMaxJump(app.prevAngles[sd], hs.appliedAngles))
       }
       app.prevAngles[sd] = { ...hs.appliedAngles }
     }
+    app.palmInY = railPalmInY
+    app.handForwardY = 0
     solveMs = performance.now() - tSolve0
 
     pushCapsuleQuads(sceneQuads, new Vec3(-0.42, 0.44, 0.34), new Vec3(-0.42, 0.98, 0.34), 0.022, 0.022, 10, [110, 128, 152], 0.94, { rings: 2 })
@@ -2479,7 +2557,8 @@ function stepAndRender(dt) {
     drawSensorProbe(cam, sample.point, 0.9)
     drawGrabRingHint(cam, sample.point)
     stateText = `${res.state} (${res.activeSide || '-'})`; metricText = `${enc}° enc`
-    invariantText = `uSafe=[${safe.uMinSafe.toFixed(2)}, ${safe.uMaxSafe.toFixed(2)}] · u=${uClamped.toFixed(2)} · handoffs=${app.fsm.state.sideSwitchCount} · postViol=0`
+    const railGripWord = railPalmInY < -0.20 ? 'OVERHAND' : railPalmInY > 0.20 ? 'UNDERHAND' : 'LEVEL'
+    invariantText = `${railGripWord} · uSafe=[${safe.uMinSafe.toFixed(2)}, ${safe.uMaxSafe.toFixed(2)}] · handoffs=${app.fsm.state.sideSwitchCount} · postViol=0`
   }
 
   app.solveMsSmooth = lerp(app.solveMsSmooth, Math.max(0.05, solveMs), 0.18)
@@ -2490,7 +2569,8 @@ function stepAndRender(dt) {
     drawSparkline()
     ui.telMs.textContent = `${app.solveMsSmooth.toFixed(2)} ms`
     ui.telClip.textContent = `${clipMm.toFixed(2)} mm`
-    ui.telClip.className = 'tel-v ' + (clipMm <= 2.5 ? 'good' : clipMm <= 4.5 ? 'warn' : 'bad')
+    const clipCls = clipMm <= 2.5 ? 'good' : clipMm <= 4.5 ? 'warn' : 'bad'
+    ui.telClip.className = 'tel-v ' + clipCls
     ui.telJump.textContent = `${jumpDeg.toFixed(2)}°`
     ui.telJump.className = 'tel-v ' + (jumpDeg <= 6 ? 'good' : jumpDeg <= 10 ? 'warn' : 'bad')
     ui.telState.textContent = stateText
@@ -2499,6 +2579,12 @@ function stepAndRender(dt) {
     ui.telMetric.textContent = metricText
     ui.invariantBar.textContent = invariantText
     ui.sparkVal.textContent = `jump ${jumpDeg.toFixed(1)}° | clip ${clipMm.toFixed(1)}mm`
+    if (ui.hudState) ui.hudState.textContent = stateText
+    if (ui.hudClip) {
+      ui.hudClip.textContent = `CLIP ${clipMm.toFixed(2)}mm`
+      ui.hudClip.className = 'sp-val ' + clipCls
+    }
+    if (ui.hudMs) ui.hudMs.textContent = `${app.solveMsSmooth.toFixed(1)}ms`
   }
   app.frameIdx++
 }
@@ -2521,6 +2607,8 @@ window.__CONTINUUM_DEMO__ = {
     armTorsoClipMm: +app.armTorsoClipMm.toFixed(2),
     palmSurfaceGapMm: +app.palmSurfaceGapMm.toFixed(2),
     maxFingerSurfaceGapMm: +app.maxFingerSurfaceGapMm.toFixed(2),
+    handForwardY: +app.handForwardY.toFixed(3),
+    palmInY: +app.palmInY.toFixed(3),
     softIndentMm: +app.softIndentMm.toFixed(2),
     blockedByTorso: app.blockedByTorso,
     routedAround: app.routedAround,

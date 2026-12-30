@@ -369,11 +369,36 @@ function evalGripCandidate(ctx, axFlip, roll, prevOpt) {
     if (twistDot < -0.35) score -= 0.38 * (-0.35 - twistDot)
   }
 
-  // 5. Chest-up-relative palm orientation preference (supinated support when reaching down)
+  // 5. Transverse bar vs sagittal cylinder overhand/underhand ergonomics:
+  //    sagittalness ~ 0 for left-right handrails/bars; ~ 1 for forward-pointing cylinders.
+  const approachXZ = new Vec3(centre.x - frame.origin.x, 0, centre.z - frame.origin.z)
+  if (approachXZ.lengthSq() > 1e-6) approachXZ.normalize()
+  else approachXZ.set(frame.forward.x, 0, frame.forward.z).normalize()
+  const axisXZ = new Vec3(A.x, 0, A.z)
+  const axisHoriz = axisXZ.length()
+  const sagittalness = axisHoriz > 1e-4
+    ? Math.abs((axisXZ.x * approachXZ.x + axisXZ.z * approachXZ.z) / axisHoriz)
+    : 1.0
   const shC = shLive.clone().applyMat4(frame.invMat)
-  const palmInUp = -normal.dot(frame.up)
-  const above = clamp((shC.y - wrC.y - 0.08) / 0.26, 0, 1)
-  if (above > 0) score += 0.26 * above * clamp(palmInUp, -0.5, 1.0)
+  const palmInUp = -normal.dot(frame.up) // > 0 = palm-up (underhand); < 0 = palm-down (overhand)
+
+  if (axisHoriz > 0.55 && sagittalness < 0.50) {
+    // Transverse horizontal bar (handrail / pull-up bar):
+    // Waist / chest / eye level (barY <= shoulderY + 0.15): strongly prefer natural OVERHAND (palm-down, from above)
+    // High overhead bar (barY > shoulderY + 0.15): transition smoothly to underhand/supinated grip
+    const barMinusShY = centre.y - shLive.y
+    if (barMinusShY <= 0.15) {
+      const overhandWeight = clamp((0.20 - barMinusShY) / 0.35, 0.35, 1.0)
+      score += 0.52 * overhandWeight * clamp(-palmInUp, -0.6, 1.0)
+    } else {
+      const overheadWeight = clamp((barMinusShY - 0.15) / 0.25, 0, 1)
+      score += 0.34 * overheadWeight * clamp(palmInUp, -0.5, 1.0)
+    }
+  } else {
+    // Sagittal / vertical cylinder (elastic tube, limb): preserve supinated support when reaching down
+    const above = clamp((shC.y - wrC.y - 0.08) / 0.26, 0, 1)
+    if (above > 0) score += 0.26 * above * clamp(palmInUp, -0.5, 1.0)
+  }
 
   // 6. Continuity hysteresis bias
   if (prevOpt) {

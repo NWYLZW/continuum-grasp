@@ -15,270 +15,258 @@
   <meta name="twitter:title" content="ContinuumGrasp — The science of natural touch, grip &amp; soft-tissue squish." />
   <meta name="twitter:description" content="Real-time <1ms/frame persistent grasp, SE(3) ergonomics, 2-DOF CMC thumb closure, and FEM soft-tissue deformation. Pure JS ES modules, zero dependencies." />
   <meta name="twitter:image" content="https://raw.githubusercontent.com/NWYLZW/continuum-grasp/main/og-preview.png" />
-  <link rel="stylesheet" href="./demo.css?v=6" />
+  <link rel="stylesheet" href="./demo.css?v=7" />
 </head>
 <body>
-  <header class="hero">
-    <div class="container hero-row">
-      <div class="hero-brand">
-        <div class="title-line">
-          <h1>ContinuumGrasp</h1>
-          <span class="tagline-en">The science of natural touch, grip &amp; soft-tissue squish.</span>
-        </div>
-        <div class="tagline-zh">把自然的抓握、贴合与软组织形变，做成 1 毫秒纯数学。</div>
-      </div>
+  <!-- Full-Bleed Edge-to-Edge 3D Studio Hero Stage -->
+  <section class="studio-hero" id="studioHero">
+    <canvas id="viewportCanvas" aria-label="Interactive 3D ContinuumGrasp FEM & Mannequin Viewport"></canvas>
 
-      <div class="hero-right">
-        <div class="hero-actions">
-          <a class="btn btn-primary" href="https://github.com/NWYLZW/continuum-grasp" target="_blank" rel="noopener">GitHub Repo</a>
-          <a class="btn" href="https://github.com/NWYLZW/continuum-grasp/blob/main/PAPER_OUTLINE.md" target="_blank" rel="noopener">Paper Draft</a>
-          <a class="btn" href="#benchmarks">Benchmarks</a>
-          <a class="btn" href="#related-work">Related Work</a>
-          <a class="btn" href="#citation">BibTeX</a>
+    <!-- Poster Overlay (only visible in ?poster=1 for 1200x630 og-preview.png) -->
+    <div class="poster-overlay" aria-hidden="true">
+      <div class="poster-left">
+        <div class="poster-kicker">OPEN-SOURCE REAL-TIME CONTACT ENGINE · MIT LICENSE</div>
+        <div class="poster-title">ContinuumGrasp</div>
+        <div class="poster-en">The science of natural touch, grip &amp; soft-tissue squish.</div>
+        <div class="poster-zh">把自然的抓握、贴合与软组织形变，做成 1 毫秒纯数学。</div>
+        <div class="poster-stats">
+          <div class="pstat"><strong>0.05–0.96 ms</strong><span>PER FRAME @ 60 HZ</span></div>
+          <div class="pstat"><strong>0.00 mm</strong><span>DOME &amp; BILATERAL CLIP</span></div>
+          <div class="pstat"><strong>2.6×</strong><span>LOWER RMS JITTER</span></div>
+          <div class="pstat"><strong>0 Deps</strong><span>PURE ES MODULES</span></div>
         </div>
-        <div class="kpi-strip">
-          <span class="kpi-pill"><strong>&lt; 1 ms/frame</strong></span>
-          <span class="kpi-pill"><strong>Pure Math</strong> · 0 Deps</span>
-          <span class="kpi-pill"><strong>0</strong> Flickers</span>
-          <span class="kpi-pill"><strong>2.6×</strong> Less Jitter</span>
-          <span class="kpi-pill"><strong>MIT</strong> License</span>
+      </div>
+      <div class="poster-bottom">
+        <div class="poster-bar">
+          <div class="colorbar-box">
+            <div class="colorbar-head"><span>FEM Surface Displacement |Δu|</span></div>
+            <div class="colorbar-bar"></div>
+            <div class="colorbar-ticks"><span>0 mm (Rest)</span><span>Bulge Rim</span><span>16 mm</span></div>
+          </div>
         </div>
+        <div class="poster-url">github.com/NWYLZW/continuum-grasp</div>
       </div>
     </div>
-  </header>
 
-  <main>
-    <!-- Live Interactive Dark Obsidian FEM Showcase -->
-    <section class="demo-section" id="live-demo">
-      <div class="container">
-        <div class="demo-card">
-          <div class="stage-top">
-            <div class="canvas-pane">
-              <canvas id="viewportCanvas" aria-label="ContinuumGrasp live interactive 3D FEM canvas"></canvas>
-
-              <!-- Poster Mode Typography Overlay (?poster=1 for 1200x630 og-preview.png) -->
-              <div class="poster-overlay">
-                <div>
-                  <div class="poster-kicker">Open-Source Real-Time Contact Engine · MIT License</div>
-                  <h2 class="poster-title">ContinuumGrasp</h2>
-                  <p class="poster-sub">The science of natural touch, grip &amp; soft-tissue squish.</p>
-                  <p class="poster-zh">把自然的抓握、贴合与软组织形变，做成 1 毫秒纯数学。</p>
-                  <div class="poster-kpis">
-                    <div class="poster-kpi"><div class="poster-kpi-v">0.05–0.96 ms</div><div class="poster-kpi-k">Per Frame @ 60 Hz</div></div>
-                    <div class="poster-kpi"><div class="poster-kpi-v">0.00 mm</div><div class="poster-kpi-k">Dome &amp; Bilateral Clip</div></div>
-                    <div class="poster-kpi"><div class="poster-kpi-v">2.6×</div><div class="poster-kpi-k">Lower RMS Jitter</div></div>
-                    <div class="poster-kpi"><div class="poster-kpi-v">0 Deps</div><div class="poster-kpi-k">Pure ES Modules</div></div>
-                  </div>
-                </div>
-                <div class="poster-footer">
-                  <div></div>
-                  <div class="poster-url">github.com/NWYLZW/continuum-grasp</div>
-                </div>
-              </div>
-
-              <div class="canvas-hud-top">
-                <div class="stage-badge">
-                  <span class="dot-live"></span>
-                  <span id="stageBadgeText">Soft-Dome Cup &amp; Squish · Live Dual-Dome FEM</span>
-                </div>
-
-                <div class="hud-right-group">
-                  <div class="interact-toggle" role="group" aria-label="3D Viewport Interaction Mode">
-                    <button class="it-btn active" id="modeSmartBtn" data-imode="smart" title="Drag near target to grab; drag background to orbit">Smart</button>
-                    <button class="it-btn" id="modeGrabBtn" data-imode="grab" title="Drag anywhere on canvas to pull/press the grasp directly in 3D">Drag Grasp</button>
-                    <button class="it-btn" id="modeOrbitBtn" data-imode="orbit" title="Drag anywhere on canvas to orbit 3D camera">Orbit 3D</button>
-                  </div>
-                  <button class="skel-toggle active" id="skelToggleBtn" title="Toggle internal skeleton diagram overlay (骨骼示意图)">
-                    <span class="swatch" style="background:#38bdf8;box-shadow:0 0 6px #38bdf8"></span>Skeleton
-                  </button>
-                  <button class="skel-toggle coll-toggle" id="collToggleBtn" title="Toggle 3D multi-capsule collision wireframes">
-                    <span class="swatch" style="background:#34d399;box-shadow:0 0 6px #34d399"></span>Colliders
-                  </button>
-                </div>
-              </div>
-
-              <div class="canvas-hud-bottom">
-                <div class="colorbar-box">
-                  <div class="colorbar-head">
-                    <span id="cbarLabel">FEM Surface Displacement |Δu|</span>
-                    <span class="orbit-hint">Drag Target · BG Orbit</span>
-                  </div>
-                  <div class="colorbar-bar"></div>
-                  <div class="colorbar-ticks">
-                    <span>0 mm (Rest)</span>
-                    <span>Bulge Rim</span>
-                    <span id="cbarMax">16 mm</span>
-                  </div>
-                </div>
-                <div class="spark-box">
-                  <div class="spark-title">
-                    <span>Strain / Vel</span>
-                    <span id="sparkVal">jump 0.0° | clip 0.0mm</span>
-                  </div>
-                  <canvas id="sparkCanvas" width="218" height="34"></canvas>
-                </div>
-              </div>
-            </div>
-
-            <aside class="control-pane">
-              <!-- Top header row: Auto Motion + Reset Pose -->
-              <div class="panel-header-row">
-                <h3 class="pane-heading" style="margin:0;">360° Spatial Radar</h3>
-                <div class="panel-header-actions">
-                  <label class="auto-check">
-                    <input type="checkbox" id="autoMotion" checked /> Auto
-                  </label>
-                  <button class="mini-btn" id="resetPoseBtn" title="Reset actor position, posture, traction & camera">Reset Pose</button>
-                </div>
-              </div>
-
-              <!-- 1. Interactive 2D Top-Down Spatial Radar Pad -->
-              <div class="radar-wrap">
-                <canvas id="radarCanvas" width="296" height="148" aria-label="360 degree actor spatial radar"></canvas>
-                <div class="radar-readout" id="radarReadout">rx -0.18m · rz -0.34m · 38cm</div>
-              </div>
-
-              <!-- 2. Interactive 2D Posture Height + Traction/Squeeze Pad -->
-              <div>
-                <div class="panel-header-row" style="margin-bottom:4px;">
-                  <h3 class="pane-heading" style="margin:0;">Height &amp; <span id="padTitleAction">Squeeze Pad</span></h3>
-                  <span class="pad-hint" id="postureReadout">Stand 0% · (0.0, 0.0)</span>
-                </div>
-                <canvas id="posturePadCanvas" width="296" height="102" aria-label="Posture height bar and 2D traction squeeze pad"></canvas>
-              </div>
-
-              <!-- Scenario 2 Hand Mode Selector (1-Hand Smart / 2-Hand Split / 2H + Tip Rub) -->
-              <div class="tube-hands-bar" id="tubeHandsBar" style="display:none;" role="group" aria-label="Elastic Tube Hand Mode">
-                <button class="th-btn" data-hands="1" title="Single-hand smart auto L↔R handoff, palm flip on crouch/kneel, full elastic stroke">1-Hand Smart</button>
-                <button class="th-btn active" data-hands="2" title="Dual-hand split grasp with 68.5mm axial separation guard">2-Hand Split</button>
-                <button class="th-btn" data-hands="tip" title="Lower hand holds barrel while upper cupped hand rubs the dome tip">2H + Tip Rub</button>
-              </div>
-
-              <!-- Compact Force Slider + Sub-mode switch -->
-              <div class="compact-bar">
-                <div class="force-inline">
-                  <span id="forceLabel">Force</span>
-                  <input type="range" id="sliderForce" min="0.25" max="1.45" step="0.05" value="1.12" />
-                  <code id="valForce">1.12</code>
-                </div>
-                <button class="mini-btn accent" id="modeToggleBtn" title="Switch scenario sub-mode">
-                  <span id="modeToggleLabel">Cup Squish</span>
-                </button>
-              </div>
-
-              <!-- 3. Live Ablation Toggles (compact 3-chip row) -->
-              <div class="ablation-row">
-                <button class="toggle-chip" id="abBarrier" title="Smooth Quadratic Barrier + Bounded Filter vs Hard-Clip">
-                  <span>Barrier</span><span class="pill">SMOOTH</span>
-                </button>
-                <button class="toggle-chip" id="abFsm" title="Hysteresis + Debounce FSM vs Greedy Switching">
-                  <span>FSM</span><span class="pill">HYST</span>
-                </button>
-                <button class="toggle-chip" id="abThumb" title="2-DOF CMC + 1-DOF Thumb Hinge vs Legacy Fixed-Cap">
-                  <span>Thumb</span><span class="pill">2+1D</span>
-                </button>
-              </div>
-
-              <!-- 4. Compact 6-Cell Real-Time Solver Telemetry -->
-              <div>
-                <div class="telemetry-grid">
-                  <div class="tel-cell"><div class="tel-k">Solve</div><div class="tel-v good" id="telMs">0.00 ms</div></div>
-                  <div class="tel-cell"><div class="tel-k">Clip</div><div class="tel-v good" id="telClip">0.00 mm</div></div>
-                  <div class="tel-cell"><div class="tel-k">Jump</div><div class="tel-v good" id="telJump">0.00°</div></div>
-                  <div class="tel-cell"><div class="tel-k">State</div><div class="tel-v" id="telState">CUP (R)</div></div>
-                  <div class="tel-cell"><div class="tel-k">Flicker</div><div class="tel-v good" id="telFlicker">0</div></div>
-                  <div class="tel-cell"><div class="tel-k">Peak</div><div class="tel-v" id="telMetric">13.5mm</div></div>
-                </div>
-                <div class="invariant-bar" id="invariantBar" style="margin-top:5px;">13-pt palm SDF +1.7mm · 6 FEM probes</div>
-              </div>
-            </aside>
-          </div>
-
-          <!-- 5 Colorful NatuPy-Inspired Mode Thumbnail Cards -->
-          <div class="mode-strip" role="tablist" aria-label="Interactive Contact Scenarios">
-            <button class="mode-card active" data-scenario="dome">
-              <svg class="mode-thumb" viewBox="0 0 58 36" aria-hidden="true">
-                <defs>
-                  <radialGradient id="gDome1" cx="45%" cy="45%" r="55%"><stop offset="0%" stop-color="#ef4444"/><stop offset="45%" stop-color="#facc15"/><stop offset="75%" stop-color="#06b6d4"/><stop offset="100%" stop-color="#1e3a8a"/></radialGradient>
-                  <radialGradient id="gDome2" cx="50%" cy="50%" r="55%"><stop offset="0%" stop-color="#06b6d4"/><stop offset="100%" stop-color="#1e3a8a"/></radialGradient>
-                </defs>
-                <ellipse cx="20" cy="20" rx="13" ry="11" fill="url(#gDome1)" stroke="#7dd3fc" stroke-width="0.8"/>
-                <ellipse cx="41" cy="20" rx="12" ry="10.5" fill="url(#gDome2)" stroke="#38bdf8" stroke-width="0.7" opacity="0.85"/>
-                <circle cx="17" cy="17" r="1.8" fill="#fff"/><circle cx="23" cy="22" r="1.6" fill="#fff"/><circle cx="14" cy="22" r="1.5" fill="#fff"/>
-              </svg>
-              <div class="mode-meta">
-                <div class="mode-title">1. Soft-Dome Cup</div>
-                <div class="mode-sub">Dual-dome FEM squish</div>
-              </div>
-            </button>
-
-            <button class="mode-card" data-scenario="dual_tube">
-              <svg class="mode-thumb" viewBox="0 0 58 36" aria-hidden="true">
-                <defs>
-                  <linearGradient id="gTube" x1="0%" y1="0%" x2="100%" y2="0%">
-                    <stop offset="0%" stop-color="#1e3a8a"/><stop offset="28%" stop-color="#ef4444"/><stop offset="50%" stop-color="#06b6d4"/><stop offset="74%" stop-color="#f97316"/><stop offset="100%" stop-color="#1e3a8a"/>
-                  </linearGradient>
-                </defs>
-                <path d="M6 23 Q29 12 52 17" fill="none" stroke="url(#gTube)" stroke-width="9" stroke-linecap="round"/>
-                <line x1="20" y1="15" x2="39" y2="15" stroke="#fbbf24" stroke-width="1.6" stroke-dasharray="2 2"/>
-                <circle cx="18" cy="18" r="2" fill="#fff"/><circle cx="41" cy="15" r="2" fill="#fff"/>
-              </svg>
-              <div class="mode-meta">
-                <div class="mode-title">2. Elastic Tube</div>
-                <div class="mode-sub">1H smart · 2H · tip rub</div>
-              </div>
-            </button>
-
-            <button class="mode-card" data-scenario="bilateral">
-              <svg class="mode-thumb" viewBox="0 0 58 36" aria-hidden="true">
-                <circle cx="29" cy="18" r="11" fill="none" stroke="#f97316" stroke-width="1.4" opacity="0.8"/>
-                <circle cx="29" cy="18" r="6" fill="rgba(239,68,68,0.45)" stroke="#facc15" stroke-width="1"/>
-                <path d="M6 24 L25 18" stroke="#38bdf8" stroke-width="3" stroke-linecap="round"/>
-                <path d="M52 24 L33 18" stroke="#c084fc" stroke-width="3" stroke-linecap="round"/>
-                <circle cx="29" cy="18" r="2.2" fill="#fff"/>
-              </svg>
-              <div class="mode-meta">
-                <div class="mode-title">3. Bilateral Hold</div>
-                <div class="mode-sub">H_mid finger interlock</div>
-              </div>
-            </button>
-
-            <button class="mode-card" data-scenario="limb">
-              <svg class="mode-thumb" viewBox="0 0 58 36" aria-hidden="true">
-                <defs>
-                  <linearGradient id="gLimb" x1="0%" y1="0%" x2="0%" y2="100%">
-                    <stop offset="0%" stop-color="#1e3a8a"/><stop offset="52%" stop-color="#22c55e"/><stop offset="70%" stop-color="#facc15"/><stop offset="100%" stop-color="#1e3a8a"/>
-                  </linearGradient>
-                </defs>
-                <rect x="23" y="4" width="12" height="28" rx="6" fill="url(#gLimb)" stroke="#7dd3fc" stroke-width="0.8"/>
-                <ellipse cx="29" cy="11" rx="11" ry="3.2" fill="none" stroke="#fbbf24" stroke-width="1.5"/>
-                <circle cx="29" cy="21" r="2" fill="#fff"/>
-              </svg>
-              <div class="mode-meta">
-                <div class="mode-title">4. Limb SE(3)</div>
-                <div class="mode-sub">Axilla stop + 3D roll</div>
-              </div>
-            </button>
-
-            <button class="mode-card" data-scenario="handrail">
-              <svg class="mode-thumb" viewBox="0 0 58 36" aria-hidden="true">
-                <line x1="10" y1="15" x2="10" y2="33" stroke="#64748b" stroke-width="2.5"/>
-                <line x1="48" y1="15" x2="48" y2="33" stroke="#64748b" stroke-width="2.5"/>
-                <line x1="6" y1="16" x2="52" y2="16" stroke="#38bdf8" stroke-width="4" stroke-linecap="round"/>
-                <circle cx="14" cy="16" r="4" fill="none" stroke="#fbbf24" stroke-width="1.3"/>
-                <circle cx="44" cy="16" r="4" fill="none" stroke="#fbbf24" stroke-width="1.3"/>
-                <circle cx="29" cy="16" r="2.2" fill="#fff"/>
-              </svg>
-              <div class="mode-meta">
-                <div class="mode-title">5. Handrail FSM</div>
-                <div class="mode-sub">Auto L↔R handoff</div>
-              </div>
-            </button>
+    <!-- Floating Top HUD Bar (3-zone Studio HUD Layout) -->
+    <header class="hud-topbar">
+      <!-- Top-Left: Compact Glass Brand Card -->
+      <div class="hud-glass brand-card">
+        <div class="brand-row">
+          <h1 class="brand-title">ContinuumGrasp</h1>
+          <div class="brand-links">
+            <a href="https://github.com/NWYLZW/continuum-grasp" target="_blank" rel="noopener">GitHub</a>
+            <a href="https://github.com/NWYLZW/continuum-grasp/blob/main/PAPER_OUTLINE.md" target="_blank" rel="noopener">Paper</a>
           </div>
         </div>
+        <div class="brand-sub">The science of natural touch, grip &amp; soft-tissue squish.</div>
       </div>
-    </section>
 
+      <!-- Top-Center: Live Status Pill -->
+      <div class="hud-glass status-pill" id="liveStatusPill">
+        <span class="dot-live"></span>
+        <span class="sp-mode" id="stageBadgeText">Soft-Dome Cup</span>
+        <span class="sp-sep">|</span>
+        <strong class="sp-state" id="hudState">CUP (R)</strong>
+        <span class="sp-sep">|</span>
+        <span class="sp-val good" id="hudClip">CLIP 0.00mm</span>
+        <span class="sp-sep">|</span>
+        <span class="sp-val" id="hudMs">0.4ms</span>
+      </div>
+
+      <!-- Top-Right: Camera Presets + Visual Toggles + Paper Scroll -->
+      <div class="hud-right-bar">
+        <div class="hud-glass seg-group" id="camPresetBtns" role="group" aria-label="Camera Views">
+          <button class="seg-btn active" data-cam="overview" title="Default 3/4 studio overview">Overview</button>
+          <button class="seg-btn" data-cam="closeup" title="Close-up hand & FEM contact view">Closeup</button>
+          <button class="seg-btn" data-cam="side" title="Pure side-profile silhouette check">Side</button>
+          <button class="seg-btn" data-cam="top" title="Overhead spatial view">Top</button>
+        </div>
+
+        <div class="hud-glass seg-group" role="group" aria-label="Visual Overlays">
+          <button class="seg-btn active" id="skelToggleBtn" title="Toggle internal skeleton diagram overlay">
+            <span class="swatch" style="background:#38bdf8;box-shadow:0 0 6px #38bdf8"></span>Skeleton
+          </button>
+          <button class="seg-btn" id="collToggleBtn" title="Toggle 3D multi-capsule collision wireframes">
+            <span class="swatch" style="background:#34d399;box-shadow:0 0 6px #34d399"></span>Colliders
+          </button>
+        </div>
+
+        <a class="hud-glass paper-jump" href="#abstract" title="Scroll to Abstract, Benchmarks & BibTeX">Paper ↓</a>
+      </div>
+    </header>
+
+    <!-- Floating Left Glass Sidebar (Scenarios + Radar + Posture Pad + Controls) -->
+    <aside class="hud-glass hud-panel left-panel" id="leftPanel">
+      <div class="panel-top-row">
+        <span class="sec-title">Scenarios</span>
+        <button class="collapse-btn" id="toggleLeftPanel" title="Collapse left panel">◀</button>
+      </div>
+
+      <!-- 5 Compact Scenario Selector Chips -->
+      <div class="panel-section">
+        <div class="scenario-list" role="tablist" aria-label="Interactive Contact Scenarios">
+          <button class="mode-card active" data-scenario="dome">
+            <span class="sc-dot" style="background:linear-gradient(135deg,#ef4444,#06b6d4)"></span>
+            <span class="sc-name">1. Soft-Dome Cup</span>
+            <span class="sc-tag">FEM</span>
+          </button>
+          <button class="mode-card" data-scenario="dual_tube">
+            <span class="sc-dot" style="background:linear-gradient(135deg,#f97316,#38bdf8)"></span>
+            <span class="sc-name">2. Elastic Tube</span>
+            <span class="sc-tag">1H/2H</span>
+          </button>
+          <button class="mode-card" data-scenario="bilateral">
+            <span class="sc-dot" style="background:linear-gradient(135deg,#38bdf8,#c084fc)"></span>
+            <span class="sc-name">3. Bilateral Hold</span>
+            <span class="sc-tag">H_mid</span>
+          </button>
+          <button class="mode-card" data-scenario="limb">
+            <span class="sc-dot" style="background:linear-gradient(135deg,#34d399,#fbbf24)"></span>
+            <span class="sc-name">4. Limb SE(3)</span>
+            <span class="sc-tag">Axilla</span>
+          </button>
+          <button class="mode-card" data-scenario="handrail">
+            <span class="sc-dot" style="background:linear-gradient(135deg,#38bdf8,#fbbf24)"></span>
+            <span class="sc-name">5. Handrail FSM</span>
+            <span class="sc-tag">L↔R</span>
+          </button>
+        </div>
+
+        <!-- Scenario 2 Hand Mode Selector (hidden on non-tube scenarios) -->
+        <div class="tube-hands-bar" id="tubeHandsBar" style="display:none;" role="group" aria-label="Elastic Tube Hand Mode">
+          <button class="th-btn" data-hands="1" title="Single-hand smart auto L↔R handoff, palm flip on crouch/kneel, full elastic stroke">1H Smart</button>
+          <button class="th-btn active" data-hands="2" title="Dual-hand split grasp with 68.5mm axial separation guard">2H Split</button>
+          <button class="th-btn" data-hands="tip" title="Lower hand holds barrel while upper cupped hand rubs the dome tip">2H + Tip</button>
+        </div>
+      </div>
+
+      <!-- 360° Spatial Radar -->
+      <div class="panel-section">
+        <div class="sec-head">
+          <span class="sec-title">360° Spatial Radar</span>
+          <label class="auto-check"><input type="checkbox" id="autoMotion" checked /> Auto</label>
+        </div>
+        <div class="radar-wrap">
+          <canvas id="radarCanvas" width="242" height="132" aria-label="360 degree actor spatial radar"></canvas>
+          <div class="radar-readout" id="radarReadout">rx -0.20m · rz -0.35m · 40cm</div>
+        </div>
+      </div>
+
+      <!-- Height & 2D Squeeze/Traction Pad -->
+      <div class="panel-section">
+        <div class="sec-head">
+          <span class="sec-title">Height &amp; <span id="padTitleAction">Squeeze Pad</span></span>
+          <span class="pad-hint" id="postureReadout">Stand 10%</span>
+        </div>
+        <canvas id="posturePadCanvas" width="242" height="96" aria-label="Posture height bar and 2D traction squeeze pad"></canvas>
+      </div>
+
+      <!-- Interaction Mode & Reset Row -->
+      <div class="panel-section last-sec">
+        <div class="ctrl-row">
+          <div class="interact-toggle" role="group" aria-label="3D Viewport Interaction Mode">
+            <button class="it-btn active" id="modeSmartBtn" data-imode="smart" title="Drag near target to grab; drag background to orbit">Smart</button>
+            <button class="it-btn" id="modeGrabBtn" data-imode="grab" title="Drag anywhere to pull/press the grasp directly">Drag</button>
+            <button class="it-btn" id="modeOrbitBtn" data-imode="orbit" title="Drag anywhere to orbit 3D camera">Orbit</button>
+          </div>
+          <button class="mini-btn" id="resetPoseBtn" title="Reset actor position, posture, traction & camera">Reset</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Floating Re-open Button for Left Panel -->
+    <button class="hud-glass reopen-btn reopen-left" id="reopenLeftPanel" title="Show Controls">Controls ▶</button>
+
+    <!-- Floating Right Glass Sidebar (Telemetry + Parameters + Live Ablations) -->
+    <aside class="hud-glass hud-panel right-panel" id="rightPanel">
+      <div class="panel-top-row">
+        <button class="collapse-btn" id="toggleRightPanel" title="Collapse right panel">▶</button>
+        <span class="sec-title">Solver Telemetry</span>
+      </div>
+
+      <!-- 2x3 KPI Grid + Live Sparkline -->
+      <div class="panel-section">
+        <div class="telemetry-grid">
+          <div class="tel-cell"><div class="tel-k">Solve</div><div class="tel-v good" id="telMs">0.00 ms</div></div>
+          <div class="tel-cell"><div class="tel-k">Clip</div><div class="tel-v good" id="telClip">0.00 mm</div></div>
+          <div class="tel-cell"><div class="tel-k">Jump</div><div class="tel-v good" id="telJump">0.00°</div></div>
+          <div class="tel-cell"><div class="tel-k">State</div><div class="tel-v" id="telState">CUP (R)</div></div>
+          <div class="tel-cell"><div class="tel-k">Flicker</div><div class="tel-v good" id="telFlicker">0</div></div>
+          <div class="tel-cell"><div class="tel-k">Peak</div><div class="tel-v" id="telMetric">11.3mm</div></div>
+        </div>
+        <div class="invariant-bar" id="invariantBar">FEM Left · palmGap=0.0mm · tipGap=0.0mm</div>
+        <div class="spark-wrap">
+          <div class="spark-title">
+            <span>Vel / Clip</span>
+            <span id="sparkVal">jump 0.0° | clip 0.0mm</span>
+          </div>
+          <canvas id="sparkCanvas" width="242" height="36"></canvas>
+        </div>
+      </div>
+
+      <!-- Parameters (slider rows with tabular values) -->
+      <div class="panel-section">
+        <div class="sec-head">
+          <span class="sec-title">Parameters</span>
+          <button class="mini-btn accent" id="modeToggleBtn" title="Switch scenario sub-mode">
+            <span id="modeToggleLabel">Cup Squish</span>
+          </button>
+        </div>
+        <div class="param-slider">
+          <div class="param-label">
+            <span id="forceLabel">Squeeze</span>
+            <code id="valForce">1.15</code>
+          </div>
+          <input type="range" id="sliderForce" min="0.25" max="1.45" step="0.05" value="1.15" />
+        </div>
+        <div class="meta-pills">
+          <span>&lt; 1 ms/frame</span>
+          <span>0 Deps</span>
+          <span>MIT</span>
+        </div>
+      </div>
+
+      <!-- Live Ablation Toggles -->
+      <div class="panel-section last-sec">
+        <div class="sec-head">
+          <span class="sec-title">Live Ablations</span>
+          <span class="pad-hint">click to compare</span>
+        </div>
+        <div class="ablation-stack">
+          <button class="toggle-chip" id="abBarrier" title="Default ON: C¹ quadratic barrier minimizes joint jumps — click to test HARD CLIP ablation baseline">
+            <span>Barrier Filter</span><span class="pill">SMOOTH</span>
+          </button>
+          <button class="toggle-chip" id="abFsm" title="Default ON: Hysteresis + debounce eliminates handoff flicker — click to test GREEDY baseline">
+            <span>Transition FSM</span><span class="pill">HYST</span>
+          </button>
+          <button class="toggle-chip" id="abThumb" title="Default ON: 2-DOF CMC opposition + 1-DOF hinge (+58° enclosure) — click to test LEGACY baseline">
+            <span>Thumb Model</span><span class="pill">2+1D</span>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Floating Re-open Button for Right Panel -->
+    <button class="hud-glass reopen-btn reopen-right" id="reopenRightPanel" title="Show Telemetry">◀ Telemetry</button>
+
+    <!-- Floating Bottom-Center Slim FEM Colorbar Pill -->
+    <div class="hud-glass hud-colorbar">
+      <div class="colorbar-head">
+        <span id="cbarLabel">FEM Surface Displacement |Δu|</span>
+        <span class="orbit-hint">Drag · Orbit · Zoom</span>
+      </div>
+      <div class="colorbar-bar"></div>
+      <div class="colorbar-ticks">
+        <span>0 mm (Rest)</span>
+        <span>Bulge Rim</span>
+        <span id="cbarMax">16 mm</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Below-the-Fold Academic Sections (Cleanly Scrollable) -->
+  <main class="paper-sections">
     <!-- Abstract & Core Architecture -->
     <section class="section" id="abstract">
       <div class="container">
@@ -331,7 +319,7 @@
             <tbody>
               <tr>
                 <td>Curved Dome Pat &amp; Compliant Cup</td>
-                <td class="num">0.16–0.27</td>
+                <td class="num">0.15–0.27</td>
                 <td class="num">0.00</td>
                 <td class="num">1.48°</td>
                 <td class="num">0</td>
@@ -339,7 +327,7 @@
               </tr>
               <tr>
                 <td>Dual-Hand Elastic Tube</td>
-                <td class="num">0.71–0.96</td>
+                <td class="num">0.70–0.96</td>
                 <td class="num">3.03</td>
                 <td class="num">4.20°</td>
                 <td class="num">0</td>
@@ -363,11 +351,11 @@
               </tr>
               <tr>
                 <td>Handrail Slide + Post Stops</td>
-                <td class="num">0.43–0.90</td>
-                <td class="num">1.26</td>
-                <td class="num">4.97°</td>
+                <td class="num">0.42–0.90</td>
+                <td class="num">2.66</td>
+                <td class="num">5.56°</td>
                 <td class="num">0</td>
-                <td><code>handoffs=1</code>, <code>postViol=0</code>, mean <code>enc=206°</code></td>
+                <td><code>handoffs=1</code>, <code>postViol=0</code>, mean <code>enc=256°</code></td>
               </tr>
             </tbody>
           </table>
@@ -542,6 +530,6 @@
     </div>
   </footer>
 
-  <script type="module" src="./demo.js?v=6"></script>
+  <script type="module" src="./demo.js?v=7"></script>
 </body>
 </html>

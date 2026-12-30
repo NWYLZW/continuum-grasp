@@ -390,7 +390,8 @@ export function wrapCylinderAnatomical(handState, targetHit, opts = {}) {
       }
 
       const rawStep = bestAng * weight
-      const step = tState ? smoothScalar(prevF, rawStep, tDt, 6.5, 24.0) : rawStep
+      const fRate = closure < 0.98 ? 8.5 : 6.5
+      const step = tState ? smoothScalar(prevF, rawStep, tDt, fRate, 24.0) : rawStep
       if (tState) tState.fingerFlex[fKey] = step
       handState.appliedAngles[`f_${di}_${j}`] = step
       if (Math.abs(step) > 1e-4) {
@@ -469,7 +470,7 @@ export function wrapCylinderAnatomical(handState, targetHit, opts = {}) {
   if (oppAxis.lengthSq() > 1e-6) {
     oppAxis.normalize()
     const rawOppAng = Math.acos(clamp(mcDir.dot(goalDir), -1, 1))
-    const hi = Math.min(rawOppAng * 1.10, clamp(1.85 * thumbOpp, 0.45, 2.05))
+    const hi = Math.min(rawOppAng * 1.10, clamp(1.85 * thumbOpp, 0.45, 2.05)) * clamp(closure, 0.15, 1.10)
     const prevOpp = tState ? tState.thumbOpp : undefined
     const hasPrevOpp = Number.isFinite(prevOpp)
 
@@ -516,7 +517,7 @@ export function wrapCylinderAnatomical(handState, targetHit, opts = {}) {
       else loO = m1
     }
 
-    const rawStepOpp = bestAng * weight * clamp(closure, 0, 1.15)
+    const rawStepOpp = bestAng * weight
     const stepOpp = tState ? smoothScalar(prevOpp, rawStepOpp, tDt, 4.2, 24.0) : rawStepOpp
     if (tState) tState.thumbOpp = stepOpp
     handState.appliedAngles.t_opp = stepOpp
@@ -570,12 +571,13 @@ export function wrapCylinderAnatomical(handState, targetHit, opts = {}) {
     const chordStep = 2 * Math.asin(clamp(segLen / (2 * rEndGoal), 0.14, 0.96))
 
     let targetNeg
+    const cScale = clamp(closure, 0, 1)
     if (j === 1) {
       const pvNegRaw = Math.atan2(-pvF, pvN)
-      const baseNeg = clamp(pvNegRaw < 0 ? (pvN < 0 ? Math.PI : 0.65) : pvNegRaw, 0.50, 2.25)
-      targetNeg = clamp(baseNeg + chordStep * clamp(thumbCurl * closure * 0.96 * thumbCClamp, 0.40, 1.18), 0.90, 2.48)
+      const baseNeg = clamp(pvNegRaw < 0 ? (pvN < 0 ? Math.PI : 0.65) : pvNegRaw, 0.30, 2.25)
+      targetNeg = clamp(baseNeg + chordStep * clamp(thumbCurl * cScale * 0.96 * thumbCClamp, 0.05, 1.18), 0.35 + 0.55 * cScale, 2.48)
     } else {
-      targetNeg = clamp(prevThumbNeg + chordStep * clamp(thumbCurl * closure * 1.00 * thumbCClamp, 0.40, 1.18), 1.30, 3.15)
+      targetNeg = clamp(prevThumbNeg + chordStep * clamp(thumbCurl * cScale * 1.00 * thumbCClamp, 0.05, 1.18), 0.45 + 0.85 * cScale, 3.15)
     }
     prevThumbNeg = targetNeg
     const natAx = pvAx + segDir.dot(A) * segLen * 0.85
@@ -642,6 +644,15 @@ export function wrapCylinderAnatomical(handState, targetHit, opts = {}) {
       const sc = evalThumb(ang)
       if (sc < bestScore) { bestScore = sc; bestAng = ang }
     }
+    // Escape hatch: if fast APPROACH closure pushed the thumb inside the cylinder outside the
+    // local trust window, widen immediately to the full anatomical flexion span!
+    if (hasPrevT && bestScore > 2.5) {
+      for (let si = 0; si <= 20; si++) {
+        const ang = loSearch + span * (si / 20)
+        const sc = evalThumb(ang)
+        if (sc < bestScore) { bestScore = sc; bestAng = ang }
+      }
+    }
     let loR = Math.max(sLoT, bestAng - sSpanT / nStepsT)
     let hiR = Math.min(sHiT, bestAng + sSpanT / nStepsT)
     for (let ri = 0; ri < 4; ri++) {
@@ -654,8 +665,9 @@ export function wrapCylinderAnatomical(handState, targetHit, opts = {}) {
       else loR = m1
     }
 
-    const rawStep = bestAng * weight
-    const step = tState ? smoothScalar(prevT, rawStep, tDt, j === 1 ? 4.4 : 4.8, 26.0) : rawStep
+    const rawStep = bestAng * weight * clamp(closure, 0.0, 1.0)
+    const rateLim = closure < 0.98 ? 6.5 : (j === 1 ? 4.4 : 4.8)
+    const step = tState ? smoothScalar(prevT, rawStep, tDt, rateLim, 26.0) : rawStep
     if (tState) tState.thumbFlex[j] = step
     handState.appliedAngles[`t_${j}`] = step
     if (Math.abs(step) > 1e-4) {
