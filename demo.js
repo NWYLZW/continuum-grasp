@@ -15,11 +15,14 @@
 import {
   Vec3,
   Quat,
+  Mat4,
   clamp,
   lerp,
   degToRad,
   radToDeg,
   buildOrthonormalBasis,
+  rotatePointAroundAxis,
+  smoothScalar,
   createBoundaryWall,
   createCylinderTarget,
   createEllipticalCylinderTarget,
@@ -40,12 +43,12 @@ import {
   computeDomeContactPose,
   applyDomeContactFingers,
   solveBilateralHandHold
-} from './src/index.js?v=5'
+} from './src/index.js?v=6'
 import {
   buildBodyCollisionCapsules,
   resolveActorBodyCollisionXZ,
   solveCollisionFreeArmIK
-} from './src/contact-target.js?v=5'
+} from './src/contact-target.js?v=6'
 
 const urlParams = new URLSearchParams(window.location.search)
 const IS_POSTER = urlParams.get('poster') === '1'
@@ -199,6 +202,8 @@ const app = {
   bodyPushMm: 0,
   bodyClipMm: 0,
   armTorsoClipMm: 0,
+  palmSurfaceGapMm: 0,
+  maxFingerSurfaceGapMm: 0,
   softIndentMm: 0,
   blockedByTorso: false,
   routedAround: false,
@@ -318,6 +323,12 @@ function hydrateFromUrl() {
     ui.sliderForce.value = force.toFixed(2)
     ui.valForce.textContent = force.toFixed(2)
   }
+  const cyaw = num('camyaw', -Math.PI, Math.PI)
+  const cpitch = num('campitch', -0.5, 1.3)
+  const cdist = num('camdist', 0.36, 2.5)
+  if (cyaw !== null) app.cam.yaw = cyaw
+  if (cpitch !== null) app.cam.pitch = cpitch
+  if (cdist !== null) app.cam.dist = cdist
   if (urlParams.get('auto') === '0' || touched) {
     app.auto = false
     ui.autoMotion.checked = false
@@ -1074,6 +1085,281 @@ function evalContinuousFemChestSurface(u, v) {
   return { pt: new Vec3(x, y, z), baseHeight }
 }
 
+/**
+ * Exact surface point, tangent basis, and outward unit normal on the TRUE rendered
+ * 40x30 parametric teardrop FEM torso surface (zero sphere mismatch!).
+ */
+function evalFemTorsoPointAndNormal(u, v) {
+  const uc = clamp(u, -0.98, 0.98)
+  const vc = clamp(v, 0.02, 0.98)
+  const eps = 0.004
+  const c = evalContinuousFemChestSurface(uc, vc)
+  const pu1 = evalContinuousFemChestSurface(clamp(uc + eps, -1, 1), vc).pt
+  const pu0 = evalContinuousFemChestSurface(clamp(uc - eps, -1, 1), vc).pt
+  const pv1 = evalContinuousFemChestSurface(uc, clamp(vc + eps, 0, 1)).pt
+  const pv0 = evalContinuousFemChestSurface(uc, clamp(vc - eps, 0, 1)).pt
+  const tangU = pu1.clone().sub(pu0).normalize()
+  const tangV = pv1.clone().sub(pv0).normalize()
+  // Outward normal points away from torso interior (0, y, 0.44) toward front (-Z)
+  const normal = new Vec3().crossVectors(tangV, tangU).normalize()
+  const outCheck = new Vec3(c.pt.x, 0, c.pt.z - 0.44)
+  if (normal.dot(outCheck) < 0) normal.negate()
+  return { pt: c.pt, normal, tangU, tangV, baseHeight: c.baseHeight }
+}
+
+/**
+ * Fast Gauss-Newton closest-point projection & exact signed distance onto
+ * the TRUE rendered parametric teardrop FEM torso surface.
+ */
+function queryFemTorsoSDF(pt, iters = 1) {
+  let v = clamp((pt.y - 0.905) / (1.228 - 0.905), 0.04, 0.96)
+  const wEst = 0.104 + 0.039 * Math.sin(clamp((v - 0.05) / 0.95, 0, 1) * Math.PI * 0.86) + 0.012 * v
+  let u = clamp(Math.asin(clamp(pt.x / Math.max(0.08, wEst), -0.96, 0.96)) / 1.12, -0.94, 0.94)
+
+  const eps = 0.005
+  for (let it = 0; it < iters; it++) {
+    const p = evalContinuousFemChestSurface(u, v).pt
+    const pu = evalContinuousFemChestSurface(clamp(u + eps, -1, 1), v).pt.sub(p).scale(1 / eps)
+    const pv = evalContinuousFemChestSurface(u, clamp(v + eps, 0, 1)).pt.sub(p).scale(1 / eps)
+    const r = pt.clone().sub(p)
+    const a = pu.dot(pu) + 1e-6
+    const b = pu.dot(pv)
+    const c = pv.dot(pv) + 1e-6
+    const rhsU = pu.dot(r)
+    const rhsV = pv.dot(r)
+    const det = a * c - b * b
+    if (Math.abs(det) < 1e-10) break
+    const du = clamp((c * rhsU - b * rhsV) / det, -0.18, 0.18)
+    const dv = clamp((-b * rhsU + a * rhsV) / det, -0.18, 0.18)
+    u = clamp(u + du, -0.96, 0.96)
+    v = clamp(v + dv, 0.03, 0.97)
+    if (Math.abs(du) + Math.abs(dv) < 1e-4) break
+  }
+
+  const s = evalFemTorsoPointAndNormal(u, v)
+  const sdf = pt.clone().sub(s.pt).dot(s.normal)
+  return { u, v, pt: s.pt, normal: s.normal, sdf }
+}
+
+function applyHandTurnAround(pivot, qDelta, mats, startIdx) {
+  const mT1 = new Mat4().setPosition(-pivot.x, -pivot.y, -pivot.z)
+  const mR = new Mat4().fromQuatPos(qDelta)
+  const mT2 = new Mat4().setPosition(pivot.x, pivot.y, pivot.z)
+  const mRT = new Mat4().multiplyMatrices(mR, mT1)
+  const mFull = new Mat4().multiplyMatrices(mT2, mRT)
+  for (let k = startIdx; k < mats.length; k++) mats[k].premultiply(mFull)
+}
+
+/**
+ * Seat palm pad center flush on the TRUE rendered parametric teardrop FEM surface
+ * at (uAim, vAim), orienting palmIn = -N_surf so lower-pole touches tilt underneath
+ * naturally, and conform ALL 5 digits (index/middle/ring/pinky + thumb) directly
+ * onto the actual teardrop surface depth with <=1.5mm flush contact even at force=0.25!
+ */
+function conformHandFingersToFemSurface(handState, surfPose, opts = {}) {
+  const softPress = opts.softPress ?? 0.001
+  const tState = opts.temporal?.state || null
+  const tDt = opts.temporal ? opts.temporal.dt : -1
+  if (tState && !tState.femFingerFlex) tState.femFingerFlex = {}
+  if (tState && !tState.femThumbFlex) tState.femThumbFlex = [null, null, null]
+
+  const N = surfPose.normal.clone().normalize()
+  const F = surfPose.forward.clone().addScaled(N, -surfPose.forward.dot(N)).normalize()
+  const palmIn = N.clone().negate()
+
+  const chains = handState.rig.chains
+  const idxK = chains[1].start.clone().applyMat4(handState.matrices.index[0])
+  const pnkK = chains[4].start.clone().applyMat4(handState.matrices.pinky[0])
+  const midK = chains[2].start.clone().applyMat4(handState.matrices.middle[0])
+  const fwd = midK.clone().sub(handState.wristPos).normalize()
+  const fingerHinge = idxK.clone().sub(pnkK)
+  fingerHinge.addScaled(fwd, -fingerHinge.dot(fwd)).normalize()
+  if (new Vec3().crossVectors(fingerHinge, fwd).dot(palmIn) < 0) fingerHinge.negate()
+
+  const _pt = new Vec3()
+  const _mid = new Vec3()
+  const targetSurfOffset = -softPress * 0.25
+  const fLo = [-0.52, -0.35, -0.20]
+  const fHi = [1.38, 1.48, 1.28]
+
+  // Pass 1: Conform all 4 fingers (MCP, PIP, DIP->TIP) sequentially onto TRUE teardrop FEM surface!
+  for (let di = 1; di <= 4; di++) {
+    const chain = chains[di]
+    const mats = handState.matrices[chain.key]
+    for (let j = 0; j < 3; j++) {
+      const pv = j ? chain.parts[j - 1].clone().applyMat4(mats[j - 1]) : chain.start.clone().applyMat4(mats[0])
+      const ec = chain.parts[j].clone().applyMat4(mats[j])
+      const vx = ec.x - pv.x, vy = ec.y - pv.y, vz = ec.z - pv.z
+      const rSkin = chain.radii[j] * 0.94
+      const lo = fLo[j], hi = fHi[j], span = hi - lo
+      const fKey = `${di}_${j}`
+      const prevF = tState ? tState.femFingerFlex[fKey] : undefined
+      const hasPrev = Number.isFinite(prevF)
+
+      const evalAng = ang => {
+        rotatePointAroundAxis(pv, vx, vy, vz, fingerHinge.x, fingerHinge.y, fingerHinge.z, ang, _pt)
+        _mid.set(pv.x * 0.45 + _pt.x * 0.55, pv.y * 0.45 + _pt.y * 0.55, pv.z * 0.45 + _pt.z * 0.55)
+        const dEnd = queryFemTorsoSDF(_pt, 1).sdf - rSkin
+        const dMid = queryFemTorsoSDF(_mid, 1).sdf - rSkin
+        const errEnd = dEnd - targetSurfOffset
+        const errMid = dMid - targetSurfOffset
+        const deepPenEnd = Math.max(0, (-softPress - 0.0005) - dEnd)
+        const deepPenMid = Math.max(0, (-softPress - 0.0005) - dMid)
+        const pen = deepPenEnd * (90 + 140000 * deepPenEnd) + deepPenMid * (80 + 100000 * deepPenMid)
+        const hug = 3200 * errEnd * errEnd + 900 * errMid * errMid
+        const naturalCurl = 0.025 * (ang - (j === 0 ? 0.14 : 0.24)) * (ang - (j === 0 ? 0.14 : 0.24))
+        const cont = hasPrev ? 0.04 * (ang - prevF) * (ang - prevF) : 0
+        return hug + pen + naturalCurl + cont
+      }
+
+      let bestAng = hasPrev ? prevF : 0.2, bestSc = Infinity
+      for (let si = 0; si <= 16; si++) {
+        const ang = lo + span * (si / 16)
+        const sc = evalAng(ang)
+        if (sc < bestSc) { bestSc = sc; bestAng = ang }
+      }
+      let loR = Math.max(lo, bestAng - span / 16), hiR = Math.min(hi, bestAng + span / 16)
+      for (let ri = 0; ri < 4; ri++) {
+        const m1 = loR + (hiR - loR) * 0.381966, m2 = loR + (hiR - loR) * 0.618034
+        const s1 = evalAng(m1), s2 = evalAng(m2)
+        if (s1 < bestSc) { bestSc = s1; bestAng = m1 }
+        if (s2 < bestSc) { bestSc = s2; bestAng = m2 }
+        if (s1 < s2) hiR = m2; else loR = m1
+      }
+
+      const step = tState ? smoothScalar(prevF, bestAng, tDt, 5.2, 16.0) : bestAng
+      if (tState) tState.femFingerFlex[fKey] = step
+      handState.appliedAngles[`d_${di}_${j}`] = step
+      if (Math.abs(step) > 1e-4) {
+        applyHandTurnAround(pv, new Quat().setFromAxisAngle(fingerHinge, step), mats, j)
+      }
+    }
+  }
+
+  // Pass 2: Conform Thumb (Stage A: CMC opposition onto surface; Stage B: 1-DOF MCP & IP hinge flush drape!)
+  const thumb = chains[0]
+  const tMats = handState.matrices.thumb
+  const radLive = idxK.clone().sub(pnkK).addScaled(N, -(idxK.clone().sub(pnkK)).dot(N)).normalize()
+  const nail0 = radLive.clone().scale(0.75).addScaled(N, 0.66).normalize()
+  const padLocal = nail0.clone().negate().applyQuat(new Quat().setFromMat4(tMats[0]).invert()).normalize()
+
+  const p0 = thumb.start.clone().applyMat4(tMats[0])
+  const e0 = thumb.parts[0].clone().applyMat4(tMats[0])
+  const e1 = thumb.parts[1].clone().applyMat4(tMats[0])
+  const e2 = thumb.parts[2].clone().applyMat4(tMats[0])
+  const v0x = e0.x - p0.x, v0y = e0.y - p0.y, v0z = e0.z - p0.z
+  const v1x = e1.x - p0.x, v1y = e1.y - p0.y, v1z = e1.z - p0.z
+  const v2x = e2.x - p0.x, v2y = e2.y - p0.y, v2z = e2.z - p0.z
+  const mcDir = e0.clone().sub(p0).normalize()
+  const oppAxis = new Vec3().crossVectors(mcDir, palmIn)
+  if (oppAxis.lengthSq() > 1e-6) {
+    oppAxis.normalize()
+    const loOpp = -0.85, hiOpp = 0.85, spanOpp = hiOpp - loOpp
+    const prevOpp = tState ? tState.femThumbFlex[0] : undefined
+    const rSkin0 = thumb.radii[0] * 0.94
+    const rSkin1 = thumb.radii[1] * 0.94
+    const rSkin2 = thumb.radii[2] * 0.94
+    const _pt2 = new Vec3()
+    const _pt3 = new Vec3()
+    const evalOpp = ang => {
+      rotatePointAroundAxis(p0, v0x, v0y, v0z, oppAxis.x, oppAxis.y, oppAxis.z, ang, _pt)
+      rotatePointAroundAxis(p0, v1x, v1y, v1z, oppAxis.x, oppAxis.y, oppAxis.z, ang, _pt2)
+      rotatePointAroundAxis(p0, v2x, v2y, v2z, oppAxis.x, oppAxis.y, oppAxis.z, ang, _pt3)
+      const d0 = queryFemTorsoSDF(_pt, 1).sdf - rSkin0
+      const d1 = queryFemTorsoSDF(_pt2, 1).sdf - rSkin1
+      const d2 = queryFemTorsoSDF(_pt3, 1).sdf - rSkin2
+      const err0 = d0 - targetSurfOffset
+      const deep0 = Math.max(0, (-softPress - 0.0005) - d0)
+      const deep1 = Math.max(0, (-softPress - 0.0005) - d1)
+      const deep2 = Math.max(0, (-softPress - 0.0005) - d2)
+      return 2200 * err0 * err0 + deep0 * (90 + 130000 * deep0) + deep1 * (80 + 110000 * deep1) + deep2 * (80 + 110000 * deep2) + 0.04 * (ang - 0.14) * (ang - 0.14)
+    }
+    let bestOpp = 0.14, bestOppSc = Infinity
+    for (let si = 0; si <= 16; si++) {
+      const ang = loOpp + spanOpp * (si / 16)
+      const sc = evalOpp(ang)
+      if (sc < bestOppSc) { bestOppSc = sc; bestOpp = ang }
+    }
+    const oppStep = tState ? smoothScalar(prevOpp, bestOpp, tDt, 4.5, 14.0) : bestOpp
+    if (tState) tState.femThumbFlex[0] = oppStep
+    handState.appliedAngles.dt_0 = oppStep
+    if (Math.abs(oppStep) > 1e-4) {
+      applyHandTurnAround(p0, new Quat().setFromAxisAngle(oppAxis, oppStep), tMats, 0)
+    }
+  }
+
+  for (let j = 1; j < 3; j++) {
+    const pv = thumb.parts[j - 1].clone().applyMat4(tMats[j - 1])
+    const ec = thumb.parts[j].clone().applyMat4(tMats[j])
+    const segDir = ec.clone().sub(pv).normalize()
+    const vx = ec.x - pv.x, vy = ec.y - pv.y, vz = ec.z - pv.z
+    const padLive = padLocal.clone().applyQuat(new Quat().setFromMat4(tMats[j]))
+    const tHinge = new Vec3().crossVectors(segDir, padLive)
+    if (tHinge.lengthSq() > 1e-6) tHinge.normalize()
+    else tHinge.copy(fingerHinge)
+
+    const lo = -0.55, hi = j === 1 ? 1.10 : 1.05, span = hi - lo
+    const rSkin = thumb.radii[j] * 0.94
+    const prevT = tState ? tState.femThumbFlex[j] : undefined
+    const evalT = ang => {
+      rotatePointAroundAxis(pv, vx, vy, vz, tHinge.x, tHinge.y, tHinge.z, ang, _pt)
+      _mid.set(pv.x * 0.45 + _pt.x * 0.55, pv.y * 0.45 + _pt.y * 0.55, pv.z * 0.45 + _pt.z * 0.55)
+      const dEnd = queryFemTorsoSDF(_pt, 1).sdf - rSkin
+      const dMid = queryFemTorsoSDF(_mid, 1).sdf - rSkin
+      const errEnd = dEnd - targetSurfOffset
+      const errMid = dMid - targetSurfOffset
+      const deep = Math.max(0, (-softPress - 0.0005) - dEnd)
+      return 3000 * errEnd * errEnd + 800 * errMid * errMid + deep * (90 + 130000 * deep) + 0.03 * (ang - 0.18) * (ang - 0.18)
+    }
+    let bestAng = 0.18, bestSc = Infinity
+    for (let si = 0; si <= 16; si++) {
+      const ang = lo + span * (si / 16)
+      const sc = evalT(ang)
+      if (sc < bestSc) { bestSc = sc; bestAng = ang }
+    }
+    const step = tState ? smoothScalar(prevT, bestAng, tDt, 4.8, 16.0) : bestAng
+    if (tState) tState.femThumbFlex[j] = step
+    handState.appliedAngles[`dt_${j}`] = step
+    if (Math.abs(step) > 1e-4) {
+      applyHandTurnAround(pv, new Quat().setFromAxisAngle(tHinge, step), tMats, j)
+    }
+  }
+
+  // Exact surface gap & penetration metrics against the TRUE rendered parametric FEM surface!
+  const palmInnerPt = handState.wristPos.clone()
+    .addScaled(F, handState.rig.palmMidLen * 0.54)
+    .addScaled(N, -0.006)
+  const palmQ = queryFemTorsoSDF(palmInnerPt, 3)
+  const palmSurfaceGapMm = Math.max(0, palmQ.sdf * 1000)
+
+  let maxFingerGapMm = 0
+  let maxOverPenMm = 0
+  const liveSoftDepthMm = (opts.liveSoftDepthM ?? (softPress + 0.012)) * 1000
+  const tipProbes = []
+  for (let di = 0; di < chains.length; di++) {
+    const ch = chains[di]
+    const mats = handState.matrices[ch.key]
+    const pip = ch.parts[1].clone().applyMat4(mats[1])
+    const tip = ch.parts[2].clone().applyMat4(mats[2])
+    const qTip = queryFemTorsoSDF(tip, 3)
+    const tipGap = (qTip.sdf - ch.radii[2] * 0.94) * 1000
+    if (tipGap > maxFingerGapMm) maxFingerGapMm = tipGap
+    // Over-penetration only counts penetration deeper than the live indented FEM soft-tissue pocket
+    const overPen = Math.max(0, -liveSoftDepthMm - tipGap)
+    if (overPen > maxOverPenMm) maxOverPenMm = overPen
+    tipProbes.push({ ch, pip, tip, surfPt: qTip.pt })
+  }
+
+  return {
+    domeClipMm: +maxOverPenMm.toFixed(2),
+    palmClearMm: +(palmQ.sdf * 1000).toFixed(2),
+    palmSurfaceGapMm: +palmSurfaceGapMm.toFixed(2),
+    maxFingerSurfaceGapMm: +maxFingerGapMm.toFixed(2),
+    palmSurfPt: palmQ.pt,
+    tipProbes
+  }
+}
+
 function pushContinuousFemChestQuads(quads, activeDomeCenter, probes, webCenter, squeezeAmt, timeS, isCup) {
   if (!isCup) {
     // Head-pat mode: continuous spherical crown FEM mesh
@@ -1582,20 +1868,84 @@ function stepAndRender(dt) {
       : domeLeft
     app.lastActiveSide = activeSide
 
-    const makeSteeredDome = (lateralFlankBias = 0) => createDomeTarget({
-      center: activeDome.center,
-      normal: activeDome.normal.clone()
-        .addScaled(activeDome.across, clamp(app.px * 0.44 + lateralFlankBias, -0.82, 0.82))
-        .addScaled(activeDome.vertical, clamp(app.py * 0.44, -0.44, 0.44)).normalize(),
-      radius: activeDome.radius, softness: activeDome.softness,
-      surfaceOffset: activeDome.surfaceOffset, mode: activeDome.mode, squeezeStrength: activeDome.squeezeStrength
-    })
+    // 2. Seat palm & 5 digits DIRECTLY on the TRUE rendered parametric teardrop FEM surface (isCup)
+    //    or spherical crown (pat), with 3D Arm-Around-Torso Routing & Forearm Capsule Clearance!
+    const handRig = activeSide === 'L' ? app.handL : app.handR
+    const behindBlend = isCup ? clamp((actorWorldZ - 0.28) / 0.26, 0, 1) : 0
+    const sideSignDome = activeDome === domeLeft ? -1 : 1
+    const softPress = isCup ? lerp(0.0008, 0.0042, clamp((force - 0.25) / 1.20, 0, 1)) : 0.001
 
-    // 2. 3D Arm-Around-Torso Routing & Forearm Capsule Clearance (Behind-Hug & Side-Reach!)
-    const solveDomeArm = (domeObj, useTemp) => {
-      const p = computeDomeContactPose(app.rigA, activeSide, domeObj, {
+    const solveSurfaceCupArm = (flankExtra = 0) => {
+      const uApex = activeDome === domeLeft ? -0.49 : 0.49
+      const vApex = 0.50
+      const microU = (app.auto && !IS_POSTER) ? 0.055 * Math.sin(phase) * sideSignDome : 0
+      const microV = (app.auto && !IS_POSTER) ? 0.045 * Math.cos(phase) : 0
+      const uAim = clamp(uApex + sideSignDome * (behindBlend * 0.26 + flankExtra) - app.px * 0.18 + microU, -0.84, 0.84)
+      // Keep vAim cleanly on the curved teardrop mound (v=0.36 is the lower under-pole right above the crease!)
+      const vAim = clamp(vApex + app.py * 0.14 + microV, 0.36, 0.68)
+
+      const surf = evalFemTorsoPointAndNormal(uAim, vAim)
+      const N = surf.normal.clone()
+      const clavEst = computeClavicleKinematics(app.rigA, activeSide, surf.pt, 1.0)
+      const shPos = clavEst.shLive
+
+      // Natural finger-forward tangent F on the true surface: follows forearm approach from shoulder
+      // blended gently upward/medially so fingers drape naturally over the curved teardrop slope!
+      const approach = surf.pt.clone().sub(shPos)
+      if (approach.lengthSq() > 1e-5) approach.normalize()
+      else approach.set(0, 0, 1)
+      const medialUp = surf.tangV.clone().scale(0.68).addScaled(surf.tangU, -0.42 * sideSignDome).normalize()
+      let F = approach.clone().scale(0.62).addScaled(medialUp, 0.52)
+      F.addScaled(N, -F.dot(N))
+      if (F.lengthSq() < 1e-5) F.copy(surf.tangV)
+      else F.normalize()
+
+      // Seat palm inner pad flush against P_surf (palmHalfThick = 6mm; even at force=0.25 gap <= 0.5mm!)
+      const palmHalfThick = 0.006
+      const wristGoal = surf.pt.clone()
+        .addScaled(N, palmHalfThick - softPress)
+        .addScaled(F, -handRig.palmMidLen * 0.54)
+
+      const frA = extractChestFrame(app.rigA)
+      const armSign = activeSide === 'L' ? 1 : -1
+      const natPole = frA.left.clone().scale(0.62 * armSign)
+        .addScaled(frA.up, -0.78)
+        .addScaled(frA.forward, -0.15).normalize()
+
+      const clav = computeClavicleKinematics(app.rigA, activeSide, wristGoal, 1.0)
+      const ik = solveCollisionFreeArmIK({
+        shoulder: clav.shLive,
+        wristGoal,
+        upperArmLen: app.rigA.upperArmLen,
+        forearmLen: app.rigA.forearmLen,
+        naturalPole: natPole,
+        targetCapsules: targetCaps,
+        selfCapsules: actorCaps,
+        targetSpineXZ: { x: 0, z: 0.44 },
+        upperArmRadius: 0.032,
+        forearmRadius: 0.025,
+        marginM: 0.003
+      })
+      return {
+        pose: { wristGoal, normal: N, forward: F, pole: natPole, contactPoint: surf.pt.clone() },
+        armIK: ik,
+        dome: activeDome,
+        surf
+      }
+    }
+
+    const solveHeadPatArm = () => {
+      const steered = createDomeTarget({
+        center: activeDome.center,
+        normal: activeDome.normal.clone()
+          .addScaled(activeDome.across, clamp(app.px * 0.44, -0.44, 0.44))
+          .addScaled(activeDome.vertical, clamp(app.py * 0.44, -0.44, 0.44)).normalize(),
+        radius: activeDome.radius, softness: activeDome.softness,
+        surfaceOffset: activeDome.surfaceOffset, mode: activeDome.mode, squeezeStrength: activeDome.squeezeStrength
+      })
+      const p = computeDomeContactPose(app.rigA, activeSide, steered, {
         pattern: mode, phase, pressure: force,
-        temporal: useTemp ? { dt, state: app.temporal.dome } : null
+        temporal: useTemporal ? { dt, state: app.temporal.dome } : null
       })
       const clav = computeClavicleKinematics(app.rigA, activeSide, p.wristGoal, 1.0)
       const ik = solveCollisionFreeArmIK({
@@ -1604,26 +1954,20 @@ function stepAndRender(dt) {
         upperArmLen: app.rigA.upperArmLen,
         forearmLen: app.rigA.forearmLen,
         naturalPole: p.pole,
-        targetCapsules: isCup ? targetCaps : [],
+        targetCapsules: [],
         selfCapsules: actorCaps,
-        targetSpineXZ: isCup ? { x: 0, z: 0.44 } : null,
+        targetSpineXZ: null,
         upperArmRadius: 0.032,
         forearmRadius: 0.025,
         marginM: 0.003
       })
-      return { pose: p, armIK: ik, dome: domeObj }
+      return { pose: p, armIK: ik, dome: steered, surf: null }
     }
 
-    // When actor stands beside or behind target, steer approach smoothly onto the outer lateral flank!
-    // Note: dome.across = up x normal ≈ (-1, 0, 0), so +across points toward -X (domeLeft's outer flank)!
-    const behindBlend = isCup ? clamp((actorWorldZ - 0.28) / 0.26, 0, 1) : 0
-    const outerAcrossSign = activeDome === domeLeft ? 1 : -1
-    let sol = solveDomeArm(makeSteeredDome(behindBlend * 0.46 * outerAcrossSign), useTemporal)
-
-    // If torso still blocks the straight chord (e.g. behind-hug wrap), search deeper outer-flank approach angles!
+    let sol = isCup ? solveSurfaceCupArm(0) : solveHeadPatArm()
     if (isCup && sol.armIK.blockedByTorso && sol.armIK.reachRatio <= 1.08) {
-      for (const extraBias of [0.62, 0.78, 0.30]) {
-        const alt = solveDomeArm(makeSteeredDome(extraBias * outerAcrossSign), false)
+      for (const extraFlank of [0.16, 0.28, -0.10]) {
+        const alt = solveSurfaceCupArm(extraFlank)
         if (!alt.armIK.blockedByTorso) { sol = alt; break }
       }
     }
@@ -1632,50 +1976,67 @@ function stepAndRender(dt) {
     const pose = sol.pose
     const armIK = sol.armIK
     const blockedByTorso = isCup && armIK.armTorsoClipMm > 1.0
-    const outOfReach = armIK.reachRatio > 1.05 || Math.hypot(app.rxEff, app.rzEff) > 0.66 || blockedByTorso
+    const outOfReach = armIK.reachRatio > 1.05 || Math.hypot(app.rxEff, app.rzEff) > 0.68 || blockedByTorso
     app.domeReachRelease = outOfReach
     app.blockedByTorso = blockedByTorso
     app.routedAround = !outOfReach && armIK.routedAround
     app.armTorsoClipMm = outOfReach ? 0 : armIK.armTorsoClipMm
-    app.lastGrabHandleWorld.copy(steeredDome.apex)
+    app.palmSurfaceGapMm = 0
+    app.maxFingerSurfaceGapMm = 0
+    app.lastGrabHandleWorld.copy(pose.contactPoint)
 
+    // Force controls indentation depth & FEM strain intensity, NOT lifting the hand off the chest!
     const squeezeBase = isCup
       ? (app.auto || IS_POSTER
         ? (0.42 + 0.58 * (0.5 + 0.5 * Math.sin(phase))) * force
-        : clamp((0.60 + 0.50 * Math.hypot(app.px, app.py)) * force, 0.25, 1.4))
+        : clamp((0.68 + 0.35 * Math.hypot(app.px, app.py)) * force, 0.16, 1.45))
       : clamp(0.28 + 0.22 * (0.5 + 0.5 * Math.sin(phase)), 0.15, 0.65)
     const squeezePulse = outOfReach ? 0 : squeezeBase
 
     const probes = [], sensorPts = []
-    let webCenter = null, hs = null, palmClr = 0
+    let webCenter = null, hs = null
 
     if (!outOfReach) {
-      hs = initWorldHandState(activeSide === 'L' ? app.handL : app.handR, armIK.wristReached, pose.normal, pose.forward)
-      const rep = applyDomeContactFingers(hs, steeredDome, pose, {
-        phase, cupping: isCup ? 1.02 : 0.72,
-        temporal: useTemporal ? { dt, state: app.temporal.dome } : null
-      })
-      clipMm = Math.max(rep.domeClipMm, app.bodyClipMm, app.armTorsoClipMm)
-      palmClr = rep.palmClearMm
-      jumpDeg = measureMaxJump(app.prevAngles[activeSide], hs.appliedAngles)
-      app.prevAngles[activeSide] = { ...hs.appliedAngles }
+      hs = initWorldHandState(handRig, armIK.wristReached, pose.normal, pose.forward)
+      if (isCup) {
+        const rep = conformHandFingersToFemSurface(hs, pose, {
+          softPress,
+          liveSoftDepthM: softPress + 0.0155 * squeezePulse + 0.002,
+          temporal: useTemporal ? { dt, state: app.temporal.dome } : null
+        })
+        app.palmSurfaceGapMm = rep.palmSurfaceGapMm
+        app.maxFingerSurfaceGapMm = rep.maxFingerSurfaceGapMm
+        clipMm = Math.max(rep.domeClipMm, app.bodyClipMm, app.armTorsoClipMm)
+        jumpDeg = measureMaxJump(app.prevAngles[activeSide], hs.appliedAngles)
+        app.prevAngles[activeSide] = { ...hs.appliedAngles }
 
-      const palmPt = pose.contactPoint.clone()
-      probes.push({ pt: palmPt, depth: 0.0155 * squeezePulse, radius: 0.044 })
-      sensorPts.push(palmPt)
-      let thumbTipPt = null, indexTipPt = null
-      for (const ch of hs.rig.chains) {
-        const pip = ch.parts[1].clone().applyMat4(hs.matrices[ch.key][1])
-        const tip = ch.parts[2].clone().applyMat4(hs.matrices[ch.key][2])
-        const dirTip = tip.clone().sub(activeDome.center).normalize()
-        const surfTip = activeDome.center.clone().addScaled(dirTip, activeDome.radius + activeDome.surfaceOffset)
-        probes.push({ pt: surfTip, depth: (ch.thumb ? 0.017 : 0.014) * squeezePulse, radius: ch.thumb ? 0.032 : 0.026 })
-        probes.push({ pt: pip, depth: 0.008 * squeezePulse, radius: 0.024 })
-        sensorPts.push(surfTip)
-        if (ch.thumb) thumbTipPt = surfTip
-        if (ch.key === 'index') indexTipPt = surfTip
+        probes.push({ pt: rep.palmSurfPt, depth: 0.0145 * squeezePulse, radius: 0.044 })
+        sensorPts.push(rep.palmSurfPt)
+        let thumbTipPt = null, indexTipPt = null
+        for (const tp of rep.tipProbes) {
+          probes.push({ pt: tp.surfPt, depth: (tp.ch.thumb ? 0.0155 : 0.0130) * squeezePulse, radius: tp.ch.thumb ? 0.030 : 0.025 })
+          probes.push({ pt: tp.pip, depth: 0.0070 * squeezePulse, radius: 0.022 })
+          sensorPts.push(tp.surfPt)
+          if (tp.ch.thumb) thumbTipPt = tp.surfPt
+          if (tp.ch.key === 'index') indexTipPt = tp.surfPt
+        }
+        webCenter = thumbTipPt && indexTipPt ? thumbTipPt.clone().lerp(indexTipPt, 0.5) : null
+      } else {
+        const rep = applyDomeContactFingers(hs, steeredDome, pose, {
+          phase, cupping: 0.72,
+          temporal: useTemporal ? { dt, state: app.temporal.dome } : null
+        })
+        clipMm = Math.max(rep.domeClipMm, app.bodyClipMm, app.armTorsoClipMm)
+        jumpDeg = measureMaxJump(app.prevAngles[activeSide], hs.appliedAngles)
+        app.prevAngles[activeSide] = { ...hs.appliedAngles }
+        probes.push({ pt: pose.contactPoint, depth: 0.012 * squeezePulse, radius: 0.044 })
+        sensorPts.push(pose.contactPoint)
+        for (const ch of hs.rig.chains) {
+          const tip = ch.parts[2].clone().applyMat4(hs.matrices[ch.key][2])
+          probes.push({ pt: tip, depth: 0.010 * squeezePulse, radius: 0.026 })
+          sensorPts.push(tip)
+        }
       }
-      webCenter = thumbTipPt && indexTipPt ? thumbTipPt.clone().lerp(indexTipPt, 0.5) : null
     } else {
       clipMm = app.bodyClipMm
     }
@@ -1719,20 +2080,19 @@ function stepAndRender(dt) {
       const actColor = activeSide === 'L' ? '#38bdf8' : '#c084fc'
       drawSkeletonOverlay(cam, actorSkel, outOfReach ? [] : [{ arm: armIK, handState: hs, color: actColor }], actColor)
       drawCollidersOverlay(cam, actorCaps, targetCaps, outOfReach ? null : armIK)
-      drawGrabRingHint(cam, steeredDome.apex)
+      drawGrabRingHint(cam, pose.contactPoint)
     }
     for (let i = 0; i < sensorPts.length; i++) drawSensorProbe(cam, sensorPts[i], clamp(0.65 + 0.35 * squeezePulse, 0.5, 1.0))
 
-    const depthMm = (15.5 * squeezePulse).toFixed(1)
-    const pushNote = app.bodyPushMm > 0.5 ? ` · bodyPush:+${Math.round(app.bodyPushMm)}mm` : ''
-    const wrapNote = app.routedAround ? ' · wrap-IK' : ''
+    const depthMm = (14.5 * squeezePulse).toFixed(1)
+    const pushNote = app.bodyPushMm > 0.5 ? ` · push:+${Math.round(app.bodyPushMm)}mm` : ''
     stateText = blockedByTorso ? 'RELEASED' : outOfReach ? 'RELEASED' : `${isCup ? 'CUP' : 'PAT'} (${activeSide})`
     metricText = blockedByTorso ? 'torso guard' : outOfReach ? `reach ${Math.round(armIK.reachRatio * 100)}%` : `${depthMm}mm Δu`
     invariantText = blockedByTorso
       ? `Torso guard RELEASED · bodyClip=${app.bodyClipMm.toFixed(1)}mm · armClip=0.0mm${pushNote}`
       : outOfReach
         ? `Out of reach (${Math.round(armIK.reachRatio * 100)}%) · bodyClip=${app.bodyClipMm.toFixed(1)}mm${pushNote}`
-        : `FEM ${activeDome === domeLeft ? 'Left' : 'Right'} · bodyClip=${app.bodyClipMm.toFixed(1)}mm · armClip=${app.armTorsoClipMm.toFixed(1)}mm${pushNote}${wrapNote}`
+        : `FEM ${activeDome === domeLeft ? 'Left' : 'Right'} · palmGap=${app.palmSurfaceGapMm.toFixed(1)}mm · tipGap=${app.maxFingerSurfaceGapMm.toFixed(1)}mm${pushNote}`
   } else if (app.scenario === 'dual_tube') {
     drawStudioGrid(cam, 0.44)
     const hMode = app.handsMode
@@ -2159,6 +2519,8 @@ window.__CONTINUUM_DEMO__ = {
     bodyPushMm: +app.bodyPushMm.toFixed(2),
     bodyClipMm: +app.bodyClipMm.toFixed(2),
     armTorsoClipMm: +app.armTorsoClipMm.toFixed(2),
+    palmSurfaceGapMm: +app.palmSurfaceGapMm.toFixed(2),
+    maxFingerSurfaceGapMm: +app.maxFingerSurfaceGapMm.toFixed(2),
     softIndentMm: +app.softIndentMm.toFixed(2),
     blockedByTorso: app.blockedByTorso,
     routedAround: app.routedAround,

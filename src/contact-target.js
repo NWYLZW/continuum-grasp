@@ -838,8 +838,8 @@ export function solveCollisionFreeArmIK({
       const pUp = (obs.radius + upperArmRadius + marginM) - cpUp.dist
       if (pUp > targetPen) targetPen = pUp
 
-      // Exclude the very last 12% of forearm right at the wrist contact point if contacting chest front
-      const foreEnd = elbow.clone().lerp(wristReached, 0.90)
+      // Exclude the distal wrist cuff (last 22%) legitimately resting on the front chest surface
+      const foreEnd = elbow.clone().lerp(wristReached, 0.78)
       const cpFo = closestPointsSegments3D(elbow, foreEnd, obs.a, obs.b)
       const pFo = (obs.radius + forearmRadius + marginM) - cpFo.dist
       if (pFo > targetPen) targetPen = pFo
@@ -888,7 +888,7 @@ export function solveCollisionFreeArmIK({
     const cpUp = closestPointsSegments3D(shoulder, best.elbow, obs.a, obs.b)
     const pUp = (obs.radius + upperArmRadius) - cpUp.dist
     if (pUp > trueTargetClipM) trueTargetClipM = pUp
-    const foreEnd = best.elbow.clone().lerp(wristReached, 0.90)
+    const foreEnd = best.elbow.clone().lerp(wristReached, 0.78)
     const cpFo = closestPointsSegments3D(best.elbow, foreEnd, obs.a, obs.b)
     const pFo = (obs.radius + forearmRadius) - cpFo.dist
     if (pFo > trueTargetClipM) trueTargetClipM = pFo
