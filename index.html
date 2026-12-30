@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ContinuumGrasp — Persistent Anatomically-Plausible Grasp &amp; Soft-Contact Maintenance</title>
+  <meta name="description" content="Engine-agnostic, zero-dependency real-time persistent grasp and soft-contact solver for continuous spatial transitions." />
+  <link rel="stylesheet" href="./demo.css" />
+</head>
+<body>
+  <header class="hero">
+    <div class="container hero-top">
+      <div class="venue-tag">Open-Source Reference Core &amp; Interactive Technical Showcase · MIT License</div>
+      <h1>ContinuumGrasp: Persistent Anatomically-Plausible Grasp &amp; Soft-Contact Maintenance under Continuous Spatial Transitions</h1>
+      <p class="subtitle">
+        Zero-dependency, sub-millisecond analytical framework unifying SE(3) posture-agnostic clavicle–arm IK, hysteresis handoff/flip transitions, 2-DOF CMC + 1-DOF thumb closure, curved-dome contact, and bilateral hand-holding.
+      </p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="https://github.com/NWYLZW/continuum-grasp" target="_blank" rel="noopener">GitHub Repository</a>
+        <a class="btn" href="https://github.com/NWYLZW/continuum-grasp/blob/main/PAPER_OUTLINE.md" target="_blank" rel="noopener">Paper Draft (PAPER_OUTLINE.md)</a>
+        <a class="btn" href="#benchmarks">Benchmarks &amp; Ablations</a>
+        <a class="btn" href="#related-work">Related Work</a>
+        <a class="btn" href="#citation">BibTeX</a>
+      </div>
+      <div class="kpi-strip">
+        <span class="kpi-pill">Runtime <strong>0.05–0.96 ms/f</strong></span>
+        <span class="kpi-pill">State Flickers <strong>0 / 9,600 f</strong></span>
+        <span class="kpi-pill">RMS Jitter Reduction <strong>2.6×</strong></span>
+        <span class="kpi-pill">Thumb Enclosure Gain <strong>+58° (267°)</strong></span>
+        <span class="kpi-pill">Dependencies <strong>0 (Pure ES Modules)</strong></span>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Live Interactive 3D Showcase running ./src/index.js directly in-browser -->
+    <section class="demo-section" id="live-demo">
+      <div class="container">
+        <div class="demo-card">
+          <div class="canvas-pane">
+            <canvas id="demoCanvas" aria-label="ContinuumGrasp live 3D solver canvas"></canvas>
+            <div class="canvas-hud-top">
+              <div class="stage-badge">
+                <span class="dot-live"></span>
+                <span id="stageBadgeText">Handrail Slide + Post Stops</span>
+              </div>
+              <div class="hud-legend">
+                <span class="leg-item"><span class="swatch" style="background:#38bdf8"></span>Arm L/Active</span>
+                <span class="leg-item"><span class="swatch" style="background:#34d399"></span>4 Fingers</span>
+                <span class="leg-item"><span class="swatch" style="background:#fbbf24"></span>Thumb / Stop Wall</span>
+              </div>
+            </div>
+            <div class="canvas-hud-bottom">
+              <div class="hint-pill">Drag canvas to orbit 3D view · Scroll to zoom · Runs live <code>./src/index.js</code> @ 60 Hz</div>
+              <div class="spark-box">
+                <div class="spark-title">
+                  <span>Telemetry</span>
+                  <span id="sparkVal">jump 0.0° | clip 0.0mm</span>
+                </div>
+                <canvas id="sparkCanvas" width="229" height="44"></canvas>
+              </div>
+            </div>
+          </div>
+
+          <aside class="control-pane">
+            <div>
+              <h3 class="pane-heading">1. Contact Scenario (Live Solver)</h3>
+              <div class="scenario-grid">
+                <button class="scenario-btn active" data-scenario="handrail">1. Handrail + Posts</button>
+                <button class="scenario-btn" data-scenario="limb">2. Elliptical Limb SE(3)</button>
+                <button class="scenario-btn" data-scenario="bilateral">3. Bilateral Hold</button>
+                <button class="scenario-btn" data-scenario="dome">4. Dome Pat / Cup</button>
+                <button class="scenario-btn span-2" data-scenario="dual_tube">5. Dual-Hand Elastic Tube + Gap Guard</button>
+              </div>
+            </div>
+
+            <div>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                <h3 class="pane-heading" style="margin:0;">2. Interactive Spatial Controls</h3>
+                <label style="font-size:11.5px;color:#cbd5e1;display:flex;align-items:center;gap:5px;cursor:pointer;">
+                  <input type="checkbox" id="autoMotion" checked /> Auto Motion
+                </label>
+              </div>
+              <div class="ctrl-row">
+                <div class="ctrl-label"><span id="labelPrimary">Actor Lateral X (m)</span><code id="valPrimary">-0.22</code></div>
+                <input type="range" id="sliderPrimary" min="-0.36" max="0.36" step="0.01" value="-0.22" />
+              </div>
+              <div class="ctrl-row">
+                <div class="ctrl-label"><span id="labelSecondary">Actor Yaw (°)</span><code id="valSecondary">0°</code></div>
+                <input type="range" id="sliderSecondary" min="-35" max="35" step="1" value="0" />
+              </div>
+              <button class="toggle-chip" id="modeToggleBtn" style="width:100%;display:none;margin-top:4px;">
+                <span id="modeToggleLabel">Mode</span>
+                <span class="pill" style="background:#2563eb">SWITCH</span>
+              </button>
+            </div>
+
+            <div>
+              <h3 class="pane-heading">3. Live Ablation Toggles</h3>
+              <div class="toggle-grid">
+                <button class="toggle-chip" id="abBarrier" title="Toggle Smooth Quadratic Barrier + Bounded Filter vs Hard-Clip">
+                  <span>Barrier</span><span class="pill">SMOOTH</span>
+                </button>
+                <button class="toggle-chip" id="abFsm" title="Toggle Hysteresis + Debounce FSM vs Greedy Per-Frame Switching">
+                  <span>FSM</span><span class="pill">HYSTERESIS</span>
+                </button>
+                <button class="toggle-chip" id="abThumb" style="grid-column:span 2;" title="Toggle 2-DOF CMC + 1-DOF Anatomical Thumb Hinge vs Legacy Fixed-Cap">
+                  <span>Thumb Model</span><span class="pill">2-DOF+1-DOF</span>
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <h3 class="pane-heading">4. Real-Time Telemetry</h3>
+              <div class="telemetry-grid">
+                <div class="tel-cell"><div class="tel-k">Solve Time</div><div class="tel-v good" id="telMs">0.00 ms</div></div>
+                <div class="tel-cell"><div class="tel-k">Max Clip</div><div class="tel-v good" id="telClip">0.00 mm</div></div>
+                <div class="tel-cell"><div class="tel-k">Joint Jump</div><div class="tel-v good" id="telJump">0.00°</div></div>
+                <div class="tel-cell"><div class="tel-k">State</div><div class="tel-v" id="telState">GRASPED</div></div>
+                <div class="tel-cell"><div class="tel-k">Flickers</div><div class="tel-v good" id="telFlicker">0</div></div>
+                <div class="tel-cell"><div class="tel-k">Metric</div><div class="tel-v" id="telMetric">206° enc</div></div>
+              </div>
+              <div class="invariant-bar" id="invariantBar" style="margin-top:6px;">uSafe=[0.12, 0.88] · postViol=0</div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- Abstract & Core Architecture -->
+    <section class="section" id="abstract">
+      <div class="container">
+        <h2>Abstract &amp; Architecture</h2>
+        <div class="abstract-box">
+          Maintaining continuous, anatomically plausible hand contact while characters walk, recline, turn, slide along railings or limbs, pat curved surfaces, or hold hands remains a persistent gap in real-time character animation. <strong>ContinuumGrasp</strong> unifies cylindrical, elliptical-limb, curved-dome, and bilateral hand-holding contacts under a single <code>ContactTarget</code> + <code>BoundaryWall</code> representation; localizes ergonomic clavicle–arm IK and polar wrist optimization into the actor's live SE(3) chest frame; stabilizes handoffs and palm-flip regrasps via a hysteresis-debounced FSM; and resolves 15-DOF finger articulation through sequential circle-chord polygon closure coupled with a handedness-invariant 2-DOF CMC thumb opposition + 1-DOF anatomical flexion-hinge solver guarded by a quadratic soft-barrier and barrier-respecting local trust-region temporal filter.
+        </div>
+
+        <div class="pillars">
+          <div class="pillar-card">
+            <h3>1. Universal ContactTarget &amp; BoundaryWall</h3>
+            <p>Unified primitives for rigid/compliant cylinders, elliptical limbs, curved domes, and bilateral hands. Oriented stop planes dynamically project onto target centerlines to compute <code>[uMinSafe, uMaxSafe]</code> with C¹ hyperbolic-tangent soft stops.</p>
+          </div>
+          <div class="pillar-card">
+            <h3>2. SE(3) Chest-Frame IK &amp; Hysteresis FSM</h3>
+            <p>Scapulohumeral clavicle elevation/protraction, 2-pass oblique handshake arm IK, and true 3D Ericson segment-to-capsule clearance localized in live chest coordinates—paired with a 5-state debounced handoff and open-air palm-flip FSM.</p>
+          </div>
+          <div class="pillar-card">
+            <h3>3. 2-DOF CMC + 1-DOF Thumb &amp; Trust-Region</h3>
+            <p>Eliminates both "thumbs-up" opposition collapse and non-convex barrier tunneling via handedness-invariant CMC abduction/pronation, strict 1-DOF MCP/IP flexion hinges, quadratic soft-barriers, and local trust-region bounded smoothing.</p>
+          </div>
+          <div class="pillar-card">
+            <h3>4. Curved Domes, Bilateral Hold &amp; Dual-Hand</h3>
+            <p>Boltzmann softmin dome anchoring with a 13-point palm-patch SDF guard; reach-weighted bilateral midpoint <code>H_mid</code> with half-pitch finger interlocking; and hard axial hand separation coupled to elastic tube compliance.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Quantitative Benchmarks & Ablations -->
+    <section class="section" id="benchmarks">
+      <div class="container">
+        <h2>Standalone Benchmark &amp; Ablation Results</h2>
+        <p style="color:var(--ink-muted);margin-top:0;font-size:14px;">
+          Reproducible via <code>node bench/benchmark.mjs</code> (Node v22.22.2, zero dependencies, 1,200 frames/scenario @ 60 Hz, 9,600 frames total).
+        </p>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Scenario (1,200 frames @ 60 Hz)</th>
+                <th class="num">ms/frame</th>
+                <th class="num">Max Clip (mm)</th>
+                <th class="num">Max Joint Jump</th>
+                <th class="num">Flickers</th>
+                <th>Invariant &amp; Contact Telemetry</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Handrail Slide + Post Stops</td>
+                <td class="num">0.43–0.90</td>
+                <td class="num">1.26</td>
+                <td class="num">4.97°</td>
+                <td class="num">0</td>
+                <td><code>handoffs=1</code>, <code>postViol=0</code>, mean <code>enc=206°</code></td>
+              </tr>
+              <tr>
+                <td>Elliptical Limb + Axilla Stop (SE(3))</td>
+                <td class="num">0.19–0.22</td>
+                <td class="num">3.12</td>
+                <td class="num">4.01°</td>
+                <td class="num">0</td>
+                <td><code>uSafe=[0.28, 0.90]</code>, <code>wallViol=0</code></td>
+              </tr>
+              <tr>
+                <td>Bilateral Hold + Finger Interlock</td>
+                <td class="num">0.05</td>
+                <td class="num">0.00</td>
+                <td class="num">1.33°</td>
+                <td class="num">0</td>
+                <td><code>symErr&lt;=4.9mm</code>, <code>minFingerClr=+6.9mm</code></td>
+              </tr>
+              <tr>
+                <td>Curved Dome Pat &amp; Compliant Cup</td>
+                <td class="num">0.16–0.27</td>
+                <td class="num">0.00</td>
+                <td class="num">1.48°</td>
+                <td class="num">0</td>
+                <td><code>minPalmClr=+1.4mm</code> (13-pt palm patch SDF)</td>
+              </tr>
+              <tr>
+                <td>Dual-Hand Elastic Tube</td>
+                <td class="num">0.71–0.96</td>
+                <td class="num">3.03</td>
+                <td class="num">4.20°</td>
+                <td class="num">0</td>
+                <td><code>minGap=68.5mm</code>, <code>gapViol=0</code>, <code>squish=2.8mm</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Ablation Study</th>
+                <th>Variant</th>
+                <th class="num">ms/frame</th>
+                <th class="num">Max Clip (mm)</th>
+                <th>Stability / Enclosure Outcome</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>A1: Barrier &amp; Filter</td>
+                <td>Hard-Clip (No Temporal Filter)</td>
+                <td class="num">0.17–0.20</td>
+                <td class="num">0.00</td>
+                <td><code>13.85°</code> max jump · <code>6.45°</code> RMS velocity jitter</td>
+              </tr>
+              <tr class="highlight-row">
+                <td>A1: Barrier &amp; Filter</td>
+                <td>Ours (Quadratic Barrier + Trust-Region + Bounded Filter)</td>
+                <td class="num">0.14–0.17</td>
+                <td class="num">1.33</td>
+                <td><code>5.86°</code> max jump (2.4× lower) · <code>2.50°</code> RMS (<strong>2.6× lower jitter</strong>)</td>
+              </tr>
+              <tr>
+                <td>A2: Transition FSM</td>
+                <td>Greedy Per-Frame Hand Selection</td>
+                <td class="num">0.20–0.21</td>
+                <td class="num">—</td>
+                <td><code>165</code> side switches · <code>131</code> flickers · <code>16.4 mm</code> peak wrist jump</td>
+              </tr>
+              <tr class="highlight-row">
+                <td>A2: Transition FSM</td>
+                <td>Ours (Hysteresis + Debounce FSM)</td>
+                <td class="num">0.25–0.60</td>
+                <td class="num">—</td>
+                <td><strong>0 switches · 0 flickers</strong> · <code>2.6 mm</code> peak wrist delta (<strong>6.3× lower</strong>)</td>
+              </tr>
+              <tr>
+                <td>A3: Thumb Model</td>
+                <td>Legacy Fixed-Cap 1-DOF Thumb</td>
+                <td class="num">—</td>
+                <td class="num">0.00</td>
+                <td><code>209°</code> enclosure · <code>26.88 mm</code> floating tip gap (<code>35.3°</code> polar)</td>
+              </tr>
+              <tr class="highlight-row">
+                <td>A3: Thumb Model</td>
+                <td>Ours (2-DOF CMC Opposition + 1-DOF Anatomical Hinge)</td>
+                <td class="num">—</td>
+                <td class="num">0.00</td>
+                <td><strong><code>267°</code> enclosure (+58°)</strong> · <code>1.13 mm</code> flush pad (<code>174.5°</code> polar)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Related Work Comparison -->
+    <section class="section" id="related-work">
+      <div class="container">
+        <h2>Related Work Comparison</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Method</th>
+                <th>Domain</th>
+                <th>Temporal Continuity</th>
+                <th>Thumb CMC + 1-DOF</th>
+                <th>SE(3) Postures</th>
+                <th>Real-Time Budget</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Ho et al. (SIGGRAPH 2010) <em>Interaction Mesh</em></td>
+                <td>Full-body spatial retargeting</td>
+                <td>Global Laplacian topology</td>
+                <td>No local digit SDF</td>
+                <td>Yes</td>
+                <td>Interactive (ms–tens of ms)</td>
+              </tr>
+              <tr>
+                <td>Ye &amp; Liu (SIGGRAPH 2012) <em>Contact Sampling</em></td>
+                <td>Detailed object manipulation</td>
+                <td>Offline trajectory opt.</td>
+                <td>High-DOF optimization</td>
+                <td>Object-frame</td>
+                <td>Offline (sec–min)</td>
+              </tr>
+              <tr>
+                <td>Macklin et al. (MIG 2016) <em>XPBD</em></td>
+                <td>Compliant constrained dynamics</td>
+                <td>Sub-stepped PBD</td>
+                <td>General physics only</td>
+                <td>Yes (3D physics)</td>
+                <td>Real-time (sub-ms–ms)</td>
+              </tr>
+              <tr>
+                <td>Ratliff et al. (2018) <em>RMP</em></td>
+                <td>Reactive motion policies</td>
+                <td>C¹ policy blending</td>
+                <td>Robot gripper-centric</td>
+                <td>Yes (Riemannian)</td>
+                <td>Real-time (robotics)</td>
+              </tr>
+              <tr>
+                <td>Li et al. (SIGGRAPH 2020) <em>IPC</em></td>
+                <td>Intersection-free elastodynamics</td>
+                <td>Barrier time-stepping</td>
+                <td>Mesh FEM (no IK)</td>
+                <td>Yes (3D FEM)</td>
+                <td>Offline / heavy GPU</td>
+              </tr>
+              <tr>
+                <td>Grady et al. (CVPR 2021) <em>ContactOpt</em></td>
+                <td>Learned grasp contact refinement</td>
+                <td>Static per-frame opt.</td>
+                <td>MANO pose opt.</td>
+                <td>Object-centric</td>
+                <td>~100 ms–seconds</td>
+              </tr>
+              <tr class="highlight-row">
+                <td>ContinuumGrasp (Ours)</td>
+                <td>Cylinders, Limbs, Domes, Bilateral, Tubes</td>
+                <td>Hysteresis FSM + Trust-Region</td>
+                <td>2-DOF CMC + 1-DOF Hinge</td>
+                <td>SE(3) Chest + 3D Capsules</td>
+                <td>0.05–0.96 ms/frame (CPU JS)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Paper Outline & BibTeX -->
+    <section class="section" id="citation">
+      <div class="container">
+        <h2>Paper Draft &amp; Citation</h2>
+        <p style="color:var(--ink-muted);margin-top:0;font-size:14px;">
+          Read the full mathematical formulation, derivations, and evaluation plan in
+          <a href="https://github.com/NWYLZW/continuum-grasp/blob/main/PAPER_OUTLINE.md" target="_blank" rel="noopener"><code>PAPER_OUTLINE.md</code></a>
+          or inspect the zero-dependency ES module source on
+          <a href="https://github.com/NWYLZW/continuum-grasp" target="_blank" rel="noopener">GitHub</a>.
+        </p>
+        <div class="code-block">
+          <button class="copy-btn" id="copyBibBtn">Copy BibTeX</button>
+<pre id="bibtexCode" style="margin:0;">@misc{continuumgrasp2026,
+  title  = {ContinuumGrasp: Persistent Anatomically-Plausible Grasp and Soft-Contact Maintenance under Continuous Spatial Transitions},
+  author = {ContinuumGrasp Contributors},
+  year   = {2026},
+  url    = {https://github.com/NWYLZW/continuum-grasp}
+}</pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container">
+      <strong>continuum-grasp</strong> · Zero-dependency ES modules · MIT License ·
+      <a href="https://github.com/NWYLZW/continuum-grasp" target="_blank" rel="noopener">github.com/NWYLZW/continuum-grasp</a>
+    </div>
+  </footer>
+
+  <script type="module" src="./demo.js"></script>
+</body>
+</html>
