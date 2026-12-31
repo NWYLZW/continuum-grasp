@@ -15,7 +15,7 @@
   <meta name="twitter:title" content="ContinuumGrasp — The science of natural touch, grip &amp; soft-tissue squish." />
   <meta name="twitter:description" content="Real-time <1ms/frame persistent grasp, SE(3) ergonomics, 2-DOF CMC thumb closure, and FEM soft-tissue deformation. Pure JS ES modules, zero dependencies." />
   <meta name="twitter:image" content="https://raw.githubusercontent.com/NWYLZW/continuum-grasp/main/og-preview.png" />
-  <link rel="stylesheet" href="./demo.css?v=9" />
+  <link rel="stylesheet" href="./demo.css?v=10" />
 </head>
 <body>
   <!-- Full-Bleed Edge-to-Edge 3D Studio Hero Stage -->
@@ -82,6 +82,7 @@
         </div>
         <span class="v-div" aria-hidden="true"></span>
         <div class="overlay-btns" role="group" aria-label="Visual Overlays">
+          <button class="tool-btn" id="bodyToggleBtn" title="Toggle full 3D mannequin bodies (hidden by default for pure surface + arm focus)">Body</button>
           <button class="tool-btn active" id="skelToggleBtn" title="Toggle internal skeleton diagram overlay">Skeleton</button>
           <button class="tool-btn" id="collToggleBtn" title="Toggle 3D multi-capsule collision wireframes">Colliders</button>
         </div>
@@ -544,6 +545,6 @@
     </div>
   </footer>
 
-  <script type="module" src="./demo.js?v=9"></script>
+  <script type="module" src="./demo.js?v=10"></script>
 </body>
 </html>

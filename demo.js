@@ -33,13 +33,13 @@ import {
   computeDomeContactPose,
   applyDomeContactFingers,
   solveBilateralHandHold
-} from './src/index.js?v=9'
+} from './src/index.js?v=10'
 import {
   createCanonicalHandRig,
   initWorldHandState,
   wrapCylinderAnatomical,
   analyzeCylinderGrip
-} from './src/anatomical-hand.js?v=9'
+} from './src/anatomical-hand.js?v=10'
 import {
   createActorRig,
   setRigChestPose,
@@ -47,12 +47,12 @@ import {
   computeClavicleKinematics,
   createDynamicGraspFSM,
   createDualHandCoordinator
-} from './src/grasp-fsm.js?v=9'
+} from './src/grasp-fsm.js?v=10'
 import {
   buildBodyCollisionCapsules,
   resolveActorBodyCollisionXZ,
   solveCollisionFreeArmIK
-} from './src/contact-target.js?v=9'
+} from './src/contact-target.js?v=10'
 
 const urlParams = new URLSearchParams(window.location.search)
 const IS_POSTER = urlParams.get('poster') === '1'
@@ -81,6 +81,7 @@ const ui = {
   reopenRightPanel: document.getElementById('reopenRightPanel'),
   modeCards: Array.from(document.querySelectorAll('.mode-card')),
   interactBtns: Array.from(document.querySelectorAll('.it-btn')),
+  bodyToggleBtn: document.getElementById('bodyToggleBtn'),
   skelToggleBtn: document.getElementById('skelToggleBtn'),
   collToggleBtn: document.getElementById('collToggleBtn'),
   tubeHandsBar: document.getElementById('tubeHandsBar'),
@@ -158,8 +159,8 @@ const SCENARIO_META = {
     subModes: ['cup_squeeze', 'pat'],
     subLabels: { cup_squeeze: 'Cup Squish', pat: 'Head Pat' },
     cam: IS_POSTER
-      ? { yaw: 2.66, pitch: 0.13, dist: 0.58, target: new Vec3(0.148, 1.062, 0.372) }
-      : { yaw: 2.42, pitch: 0.14, dist: 1.12, target: new Vec3(-0.075, 1.065, 0.23) }
+      ? { yaw: 2.62, pitch: 0.12, dist: 0.64, target: new Vec3(0.132, 1.064, 0.340) }
+      : { yaw: 2.42, pitch: 0.13, dist: 0.98, target: new Vec3(-0.045, 1.065, 0.275) }
   },
   dual_tube: {
     title: 'Elastic Tube',
@@ -225,6 +226,7 @@ const app = {
   vPullY: 0,
   pullActiveCenterX: -0.071,
   interactMode: 'smart',
+  showBody: urlParams.get('body') === '1',
   showSkeleton: !IS_POSTER,
   showColliders: urlParams.get('coll') === '1',
   auto: !IS_POSTER,
@@ -307,6 +309,7 @@ function scheduleUrlSync() {
     }
     if (Math.abs(app.trisScale - 1.0) > 0.005) p.set('tris', app.trisScale.toFixed(2))
     if (app.topo !== 'tris') p.set('topo', app.topo)
+    if (app.showBody) p.set('body', '1')
     if (app.scenario === 'dual_tube') p.set('hands', app.handsMode)
     p.set('rx', app.rx.toFixed(3))
     p.set('rz', app.rz.toFixed(3))
@@ -525,6 +528,14 @@ for (const btn of ui.interactBtns) {
 }
 for (const btn of ui.tubeHandsBtns) {
   btn.addEventListener('click', () => setTubeHandsMode(btn.dataset.hands, true))
+}
+if (ui.bodyToggleBtn) {
+  ui.bodyToggleBtn.classList.toggle('active', app.showBody)
+  ui.bodyToggleBtn.addEventListener('click', () => {
+    app.showBody = !app.showBody
+    ui.bodyToggleBtn.classList.toggle('active', app.showBody)
+    scheduleUrlSync()
+  })
 }
 if (ui.skelToggleBtn) {
   ui.skelToggleBtn.addEventListener('click', () => {
@@ -1169,8 +1180,8 @@ function pushMannequinTorsoLoft(quads, fr, rgb, alpha, recessFrontChest = false)
     for (let ia = 0; ia <= nLon; ia++) {
       const th = (ia / nLon) * Math.PI * 2
       const sinTh = Math.sin(th)
-      const isChestBand = yOff <= 0.06 && yOff >= -0.22
-      const rzLocal = (recessFrontChest && sinTh > 0 && isChestBand) ? rz * 0.86 : rz
+      const isChestBand = yOff <= 0.06 && yOff >= -0.28
+      const rzLocal = (recessFrontChest && sinTh > 0 && isChestBand) ? rz * 0.80 : rz
       ring.push(c.clone().addScaled(fr.left, Math.cos(th) * rx).addScaled(fr.forward, sinTh * rzLocal))
     }
     rings.push(ring)
@@ -1205,15 +1216,18 @@ function pushMannequinBodyQuads(quads, rig, opts = {}) {
   const waist = fr.origin.clone().addScaled(fr.up, -0.205)
   const pelvis = fr.origin.clone().addScaled(fr.up, -0.335)
 
-  if (!opts.skipHead) {
-    pushEllipsoidQuads(quads, headCenter, fr, 0.070, 0.092, 0.078, tess.headLat, tess.headLon, rgb, alpha)
+  const drawBodyMesh = app.showBody && !opts.skeletonOnly
+  if (drawBodyMesh) {
+    if (!opts.skipHead) {
+      pushEllipsoidQuads(quads, headCenter, fr, 0.070, 0.092, 0.078, tess.headLat, tess.headLon, rgb, alpha)
+    }
+    pushCapsuleQuads(quads, neckBase.clone().addScaled(fr.up, -0.01), headCenter.clone().addScaled(fr.up, -0.065), 0.044, 0.039, tess.limbRad, rgb, alpha, { rings: tess.limbRings })
+
+    pushMannequinTorsoLoft(quads, fr, rgb, alpha, hideFrontChest)
+
+    pushEllipsoidQuads(quads, shL, fr, 0.046, 0.046, 0.046, tess.capLat, tess.capLon, rgb, alpha)
+    pushEllipsoidQuads(quads, shR, fr, 0.046, 0.046, 0.046, tess.capLat, tess.capLon, rgb, alpha)
   }
-  pushCapsuleQuads(quads, neckBase.clone().addScaled(fr.up, -0.01), headCenter.clone().addScaled(fr.up, -0.065), 0.044, 0.039, tess.limbRad, rgb, alpha, { rings: tess.limbRings })
-
-  pushMannequinTorsoLoft(quads, fr, rgb, alpha, hideFrontChest)
-
-  pushEllipsoidQuads(quads, shL, fr, 0.046, 0.046, 0.046, tess.capLat, tess.capLon, rgb, alpha)
-  pushEllipsoidQuads(quads, shR, fr, 0.046, 0.046, 0.046, tess.capLat, tess.capLon, rgb, alpha)
 
   const legs = {}
   for (const side of ['L', 'R']) {
@@ -1226,7 +1240,7 @@ function pushMannequinBodyQuads(quads, rig, opts = {}) {
     const ankle = knee.clone()
       .addScaled(fr.up, lerp(-0.38, -0.16, sq))
       .addScaled(fr.forward, lerp(-0.02, -0.26, sq))
-    if (!opts.upperOnly) {
+    if (drawBodyMesh && !opts.upperOnly) {
       pushCapsuleQuads(quads, hip, knee, 0.056, 0.041, tess.limbRad, rgb, alpha * 0.92, { rings: tess.limbRings })
       pushCapsuleQuads(quads, knee, ankle, 0.038, 0.026, tess.limbRad, rgb, alpha * 0.90, { rings: tess.limbRings })
     }
@@ -1249,9 +1263,18 @@ function pushMannequinArmAndHandQuads(quads, arm, handState, opts = {}) {
 
   if (opts.showArm !== false && arm) {
     const wr = arm.wristReached || arm.wristGoal
+    const idFr = { left: new Vec3(1, 0, 0), up: new Vec3(0, 1, 0), forward: new Vec3(0, 0, 1) }
+    if (!app.showBody) {
+      // Sculpted shoulder deltoid cap & optional clavicle bar so isolated arm looks sleek & complete
+      pushEllipsoidQuads(quads, arm.shoulder, idFr, 0.039, 0.039, 0.039, tess.capLat, tess.capLon, rgbArm, alpha)
+      if (opts.clavicleStart) {
+        pushCapsuleQuads(quads, opts.clavicleStart, arm.shoulder, 0.014, 0.023, Math.max(6, tess.limbRad - 2), rgbArm, alpha * 0.88, { rings: 2 })
+        pushEllipsoidQuads(quads, opts.clavicleStart, idFr, 0.015, 0.015, 0.015, Math.max(4, tess.capLat - 1), Math.max(6, tess.capLon - 2), rgbArm, alpha * 0.88)
+      }
+    }
     pushCapsuleQuads(quads, arm.shoulder, arm.elbow, 0.037, 0.030, tess.limbRad, rgbArm, alpha, { rings: tess.limbRings })
     pushCapsuleQuads(quads, arm.elbow, wr, 0.029, 0.021, tess.limbRad, rgbArm, alpha, { rings: tess.limbRings, depthBias: bias * 0.5 })
-    pushEllipsoidQuads(quads, arm.elbow, { left: new Vec3(1, 0, 0), up: new Vec3(0, 1, 0), forward: new Vec3(0, 0, 1) }, 0.028, 0.028, 0.028, tess.capLat, tess.capLon, rgbArm, alpha)
+    pushEllipsoidQuads(quads, arm.elbow, idFr, 0.028, 0.028, 0.028, tess.capLat, tess.capLon, rgbArm, alpha)
   }
 
   if (!handState) return
@@ -1295,6 +1318,7 @@ function pushMannequinArmAndHandQuads(quads, arm, handState, opts = {}) {
 }
 
 function pushIdleMannequinArm(quads, rig, side, rgb = [174, 190, 214], alpha = 0.78) {
+  if (!app.showBody) return null
   const tess = getTessConfig()
   const fr = extractChestFrame(rig)
   const sign = side === 'L' ? 1 : -1
@@ -1322,9 +1346,9 @@ function evalContinuousFemChestSurface(u, v) {
   const s = clamp(app.dsize || 1.0, 0.60, 1.60)
   const sFrac = (s - 0.60) / 1.00 // 0 at 0.60x, 0.4 at 1.00x, 1.0 at 1.60x
 
-  // Smooth anatomical neckline & waist contour tucking flush into the frosted porcelain torso
-  const yTop = 1.228 - 0.018 * u2
-  const yBot = 0.905 + 0.010 * u2
+  // Smooth organic anatomical neckline (gentle sternal-notch contour) & tapered ribcage bottom border
+  const yTop = 1.232 - 0.016 * u2 - 0.012 * Math.exp(-Math.pow(u / 0.26, 2))
+  const yBot = 0.912 + 0.018 * u2
   const yBase = lerp(yBot, yTop, v)
 
   // Hourglass ribcage silhouette matching the solid porcelain torso loft cleanly
@@ -1459,6 +1483,8 @@ function applyHandTurnAround(pivot, qDelta, mats, startIdx) {
  */
 function conformHandFingersToFemSurface(handState, surfPose, opts = {}) {
   const softPress = opts.softPress ?? 0.001
+  const liveSoftDepthM = opts.liveSoftDepthM ?? (softPress + 0.012)
+  const liveSoftDepthMm = liveSoftDepthM * 1000
   const tState = opts.temporal?.state || null
   const tDt = opts.temporal ? opts.temporal.dt : -1
   if (tState && !tState.femFingerFlex) tState.femFingerFlex = {}
@@ -1480,7 +1506,8 @@ function conformHandFingersToFemSurface(handState, surfPose, opts = {}) {
   const _pt = new Vec3()
   const _mid = new Vec3()
   const targetSurfOffset = -softPress * 0.25
-  const fLo = [-0.52, -0.35, -0.20]
+  const safePenFloor = -liveSoftDepthM + 0.0004
+  const fLo = [-0.68, -0.46, -0.35]
   const fHi = [1.48, 1.58, 1.38]
 
   // Pass 1: Conform all 4 fingers (MCP, PIP, DIP->TIP) sequentially onto TRUE teardrop FEM surface!
@@ -1500,13 +1527,13 @@ function conformHandFingersToFemSurface(handState, surfPose, opts = {}) {
       const evalAng = ang => {
         rotatePointAroundAxis(pv, vx, vy, vz, fingerHinge.x, fingerHinge.y, fingerHinge.z, ang, _pt)
         _mid.set(pv.x * 0.45 + _pt.x * 0.55, pv.y * 0.45 + _pt.y * 0.55, pv.z * 0.45 + _pt.z * 0.55)
-        const dEnd = queryFemTorsoSDF(_pt, 1).sdf - rSkin
+        const dEnd = queryFemTorsoSDF(_pt, 2).sdf - rSkin
         const dMid = queryFemTorsoSDF(_mid, 1).sdf - rSkin
         const errEnd = dEnd - targetSurfOffset
         const errMid = dMid - targetSurfOffset
         const deepPenEnd = Math.max(0, (-softPress - 0.0005) - dEnd)
         const deepPenMid = Math.max(0, (-softPress - 0.0005) - dMid)
-        const pen = deepPenEnd * (90 + 140000 * deepPenEnd) + deepPenMid * (80 + 100000 * deepPenMid)
+        const pen = deepPenEnd * (90 + 160000 * deepPenEnd) + deepPenMid * (80 + 110000 * deepPenMid)
         const hug = 3200 * errEnd * errEnd + 900 * errMid * errMid
         const naturalCurl = 0.025 * (ang - (j === 0 ? 0.14 : 0.24)) * (ang - (j === 0 ? 0.14 : 0.24))
         const cont = hasPrev ? 0.04 * (ang - prevF) * (ang - prevF) : 0
@@ -1528,7 +1555,12 @@ function conformHandFingersToFemSurface(handState, surfPose, opts = {}) {
         if (s1 < s2) hiR = m2; else loR = m1
       }
 
-      const step = tState ? smoothScalar(prevF, bestAng, tDt, 5.2, 16.0) : bestAng
+      let step = tState ? smoothScalar(prevF, bestAng, tDt, 5.2, 16.0) : bestAng
+      // Safety-first asymmetric smoothing: never let temporal lag drive a finger into over-penetration!
+      if (tState && Math.abs(step - bestAng) > 1e-3) {
+        rotatePointAroundAxis(pv, vx, vy, vz, fingerHinge.x, fingerHinge.y, fingerHinge.z, step, _pt)
+        if (queryFemTorsoSDF(_pt, 2).sdf - rSkin < safePenFloor) step = bestAng
+      }
       if (tState) tState.femFingerFlex[fKey] = step
       handState.appliedAngles[`d_${di}_${j}`] = step
       if (Math.abs(step) > 1e-4) {
@@ -1555,7 +1587,7 @@ function conformHandFingersToFemSurface(handState, surfPose, opts = {}) {
   const oppAxis = new Vec3().crossVectors(mcDir, palmIn)
   if (oppAxis.lengthSq() > 1e-6) {
     oppAxis.normalize()
-    const loOpp = -0.85, hiOpp = 1.35, spanOpp = hiOpp - loOpp
+    const loOpp = -1.05, hiOpp = 1.35, spanOpp = hiOpp - loOpp
     const prevOpp = tState ? tState.femThumbFlex[0] : undefined
     const rSkin0 = thumb.radii[0] * 0.94
     const rSkin1 = thumb.radii[1] * 0.94
@@ -1566,22 +1598,26 @@ function conformHandFingersToFemSurface(handState, surfPose, opts = {}) {
       rotatePointAroundAxis(p0, v0x, v0y, v0z, oppAxis.x, oppAxis.y, oppAxis.z, ang, _pt)
       rotatePointAroundAxis(p0, v1x, v1y, v1z, oppAxis.x, oppAxis.y, oppAxis.z, ang, _pt2)
       rotatePointAroundAxis(p0, v2x, v2y, v2z, oppAxis.x, oppAxis.y, oppAxis.z, ang, _pt3)
-      const d0 = queryFemTorsoSDF(_pt, 1).sdf - rSkin0
-      const d1 = queryFemTorsoSDF(_pt2, 1).sdf - rSkin1
-      const d2 = queryFemTorsoSDF(_pt3, 1).sdf - rSkin2
+      const d0 = queryFemTorsoSDF(_pt, 2).sdf - rSkin0
+      const d1 = queryFemTorsoSDF(_pt2, 2).sdf - rSkin1
+      const d2 = queryFemTorsoSDF(_pt3, 2).sdf - rSkin2
       const err0 = d0 - targetSurfOffset
       const deep0 = Math.max(0, (-softPress - 0.0005) - d0)
       const deep1 = Math.max(0, (-softPress - 0.0005) - d1)
       const deep2 = Math.max(0, (-softPress - 0.0005) - d2)
-      return 2200 * err0 * err0 + deep0 * (90 + 130000 * deep0) + deep1 * (80 + 110000 * deep1) + deep2 * (80 + 110000 * deep2) + 0.04 * (ang - 0.14) * (ang - 0.14)
+      return 2200 * err0 * err0 + deep0 * (90 + 160000 * deep0) + deep1 * (80 + 130000 * deep1) + deep2 * (80 + 130000 * deep2) + 0.04 * (ang - 0.14) * (ang - 0.14)
     }
     let bestOpp = 0.14, bestOppSc = Infinity
-    for (let si = 0; si <= 16; si++) {
-      const ang = loOpp + spanOpp * (si / 16)
+    for (let si = 0; si <= 18; si++) {
+      const ang = loOpp + spanOpp * (si / 18)
       const sc = evalOpp(ang)
       if (sc < bestOppSc) { bestOppSc = sc; bestOpp = ang }
     }
-    const oppStep = tState ? smoothScalar(prevOpp, bestOpp, tDt, 4.5, 14.0) : bestOpp
+    let oppStep = tState ? smoothScalar(prevOpp, bestOpp, tDt, 4.5, 14.0) : bestOpp
+    if (tState && Math.abs(oppStep - bestOpp) > 1e-3) {
+      rotatePointAroundAxis(p0, v2x, v2y, v2z, oppAxis.x, oppAxis.y, oppAxis.z, oppStep, _pt3)
+      if (queryFemTorsoSDF(_pt3, 2).sdf - rSkin2 < safePenFloor) oppStep = bestOpp
+    }
     if (tState) tState.femThumbFlex[0] = oppStep
     handState.appliedAngles.dt_0 = oppStep
     if (Math.abs(oppStep) > 1e-4) {
@@ -1599,18 +1635,18 @@ function conformHandFingersToFemSurface(handState, surfPose, opts = {}) {
     if (tHinge.lengthSq() > 1e-6) tHinge.normalize()
     else tHinge.copy(fingerHinge)
 
-    const lo = -0.55, hi = j === 1 ? 1.35 : 1.30, span = hi - lo
+    const lo = -0.68, hi = j === 1 ? 1.35 : 1.30, span = hi - lo
     const rSkin = thumb.radii[j] * 0.94
     const prevT = tState ? tState.femThumbFlex[j] : undefined
     const evalT = ang => {
       rotatePointAroundAxis(pv, vx, vy, vz, tHinge.x, tHinge.y, tHinge.z, ang, _pt)
       _mid.set(pv.x * 0.45 + _pt.x * 0.55, pv.y * 0.45 + _pt.y * 0.55, pv.z * 0.45 + _pt.z * 0.55)
-      const dEnd = queryFemTorsoSDF(_pt, 1).sdf - rSkin
+      const dEnd = queryFemTorsoSDF(_pt, 2).sdf - rSkin
       const dMid = queryFemTorsoSDF(_mid, 1).sdf - rSkin
       const errEnd = dEnd - targetSurfOffset
       const errMid = dMid - targetSurfOffset
       const deep = Math.max(0, (-softPress - 0.0005) - dEnd)
-      return 3000 * errEnd * errEnd + 800 * errMid * errMid + deep * (90 + 130000 * deep) + 0.03 * (ang - 0.18) * (ang - 0.18)
+      return 3000 * errEnd * errEnd + 800 * errMid * errMid + deep * (90 + 160000 * deep) + 0.03 * (ang - 0.18) * (ang - 0.18)
     }
     let bestAng = 0.18, bestSc = Infinity
     for (let si = 0; si <= 16; si++) {
@@ -1618,11 +1654,49 @@ function conformHandFingersToFemSurface(handState, surfPose, opts = {}) {
       const sc = evalT(ang)
       if (sc < bestSc) { bestSc = sc; bestAng = ang }
     }
-    const step = tState ? smoothScalar(prevT, bestAng, tDt, 4.8, 16.0) : bestAng
+    let step = tState ? smoothScalar(prevT, bestAng, tDt, 4.8, 16.0) : bestAng
+    if (tState && Math.abs(step - bestAng) > 1e-3) {
+      rotatePointAroundAxis(pv, vx, vy, vz, tHinge.x, tHinge.y, tHinge.z, step, _pt)
+      if (queryFemTorsoSDF(_pt, 2).sdf - rSkin < safePenFloor) step = bestAng
+    }
     if (tState) tState.femThumbFlex[j] = step
     handState.appliedAngles[`dt_${j}`] = step
     if (Math.abs(step) > 1e-4) {
       applyHandTurnAround(pv, new Quat().setFromAxisAngle(tHinge, step), tMats, j)
+    }
+  }
+
+  // Post-Pass Tip Safety Lift: guarantee every digit tip stays within liveSoftDepthMm (<= 0.2mm over-penetration!)
+  for (let di = 0; di < chains.length; di++) {
+    const ch = chains[di]
+    const mats = handState.matrices[ch.key]
+    const tipNow = ch.parts[2].clone().applyMat4(mats[2])
+    const qNow = queryFemTorsoSDF(tipNow, 3)
+    const tipGapM = qNow.sdf - ch.radii[2] * 0.94
+    if (tipGapM < -liveSoftDepthM + 0.0002) {
+      const pv = ch.start.clone().applyMat4(mats[0])
+      const liftAxis = di === 0 && oppAxis.lengthSq() > 1e-6 ? oppAxis : fingerHinge
+      const vx = tipNow.x - pv.x, vy = tipNow.y - pv.y, vz = tipNow.z - pv.z
+      let bestLift = 0
+      for (let li = 1; li <= 12; li++) {
+        const dAng = -0.06 * li
+        rotatePointAroundAxis(pv, vx, vy, vz, liftAxis.x, liftAxis.y, liftAxis.z, dAng, _pt)
+        if (queryFemTorsoSDF(_pt, 2).sdf - ch.radii[2] * 0.94 >= -liveSoftDepthM + 0.0003) {
+          bestLift = dAng
+          break
+        }
+        bestLift = dAng
+      }
+      if (Math.abs(bestLift) > 1e-4) {
+        applyHandTurnAround(pv, new Quat().setFromAxisAngle(liftAxis, bestLift), mats, 0)
+        if (di === 0) {
+          handState.appliedAngles.dt_0 = (handState.appliedAngles.dt_0 || 0) + bestLift
+          if (tState) tState.femThumbFlex[0] = handState.appliedAngles.dt_0
+        } else {
+          handState.appliedAngles[`d_${di}_0`] = (handState.appliedAngles[`d_${di}_0`] || 0) + bestLift
+          if (tState) tState.femFingerFlex[`${di}_0`] = handState.appliedAngles[`d_${di}_0`]
+        }
+      }
     }
   }
 
@@ -1635,7 +1709,6 @@ function conformHandFingersToFemSurface(handState, surfPose, opts = {}) {
 
   let maxFingerGapMm = 0
   let maxOverPenMm = 0
-  const liveSoftDepthMm = (opts.liveSoftDepthM ?? (softPress + 0.012)) * 1000
   const tipProbes = []
   for (let di = 0; di < chains.length; di++) {
     const ch = chains[di]
@@ -1851,13 +1924,15 @@ function drawJointRing(cam, p, rPx = 4.0, color = '#38bdf8') {
 
 function drawSkeletonOverlay(cam, skel, activeArms = [], accent = '#38bdf8', showChestAxes = false) {
   if (!app.showSkeleton || !skel) return
-  drawSeg(cam, skel.pelvis, skel.fr.origin, 'rgba(125,211,252,0.72)', 1.7, 0.82, accent)
-  drawSeg(cam, skel.fr.origin, skel.neckBase, 'rgba(125,211,252,0.72)', 1.5, 0.82)
-  drawSeg(cam, skel.scL, skel.shL, '#fbbf24', 2.0, 0.88, '#fbbf24')
-  drawSeg(cam, skel.scR, skel.shR, '#fbbf24', 2.0, 0.88, '#fbbf24')
-  drawJointRing(cam, skel.fr.origin, 3.6, '#7dd3fc')
-  drawJointRing(cam, skel.shL, 4.0, '#fbbf24')
-  drawJointRing(cam, skel.shR, 4.0, '#fbbf24')
+  if (app.showBody) {
+    drawSeg(cam, skel.pelvis, skel.fr.origin, 'rgba(125,211,252,0.72)', 1.7, 0.82, accent)
+    drawSeg(cam, skel.fr.origin, skel.neckBase, 'rgba(125,211,252,0.72)', 1.5, 0.82)
+    drawSeg(cam, skel.scL, skel.shL, '#fbbf24', 2.0, 0.88, '#fbbf24')
+    drawSeg(cam, skel.scR, skel.shR, '#fbbf24', 2.0, 0.88, '#fbbf24')
+    drawJointRing(cam, skel.fr.origin, 3.6, '#7dd3fc')
+    drawJointRing(cam, skel.shL, 4.0, '#fbbf24')
+    drawJointRing(cam, skel.shR, 4.0, '#fbbf24')
+  }
 
   if (showChestAxes) {
     drawSeg(cam, skel.fr.origin, skel.fr.origin.clone().addScaled(skel.fr.left, 0.14), '#f43f5e', 2.4, 0.95)
@@ -1869,6 +1944,13 @@ function drawSkeletonOverlay(cam, skel, activeArms = [], accent = '#38bdf8', sho
     if (!item?.arm) continue
     const col = item.color || accent
     const wr = item.arm.wristReached || item.arm.wristGoal
+    if (!app.showBody) {
+      if (item.clavicleStart) {
+        drawSeg(cam, item.clavicleStart, item.arm.shoulder, '#fbbf24', 2.0, 0.90, '#fbbf24')
+        drawJointRing(cam, item.clavicleStart, 3.0, '#fbbf24')
+      }
+      drawJointRing(cam, item.arm.shoulder, 4.0, '#fbbf24')
+    }
     drawSeg(cam, item.arm.shoulder, item.arm.elbow, col, 1.9, 0.90, col)
     drawSeg(cam, item.arm.elbow, wr, col, 1.8, 0.92, col)
     drawJointRing(cam, item.arm.elbow, 4.2, col)
@@ -2486,9 +2568,11 @@ function stepAndRender(dt) {
       if (outOfReach) pushIdleMannequinArm(sceneQuads, app.rigA, activeSide, [176, 192, 218], 0.78)
     }
     if (!outOfReach && hs) {
+      const clavStart = app.rigA.scLocal[activeSide].clone().applyMat4(app.rigA.chestMat)
       pushMannequinArmAndHandQuads(sceneQuads, armIK, hs, {
         showArm: true,
-        alpha: IS_POSTER ? 0.94 : 0.92,
+        clavicleStart: clavStart,
+        alpha: IS_POSTER ? 0.95 : 0.92,
         handBias: -0.008
       })
     }
@@ -2497,7 +2581,8 @@ function stepAndRender(dt) {
 
     if (!IS_POSTER) {
       const actColor = activeSide === 'L' ? '#38bdf8' : '#c084fc'
-      drawSkeletonOverlay(cam, actorSkel, outOfReach ? [] : [{ arm: armIK, handState: hs, color: actColor }], actColor)
+      const clavStart = app.rigA.scLocal[activeSide].clone().applyMat4(app.rigA.chestMat)
+      drawSkeletonOverlay(cam, actorSkel, outOfReach ? [] : [{ arm: armIK, handState: hs, color: actColor, clavicleStart: clavStart }], actColor)
       drawCollidersOverlay(cam, actorCaps, targetCaps, outOfReach ? null : armIK)
       drawGrabRingHint(cam, pose.contactPoint)
     }
@@ -2583,8 +2668,9 @@ function stepAndRender(dt) {
         const hs = initWorldHandState(sd === 'L' ? app.handL : app.handR, h.wristGoal, h.normal, h.forward)
         const hit = { centre: sample.point, axis: sample.axis, normal: h.normal, forward: h.forward, radius: app.tubeSim.sampleRadiusAt(uSafe), stopPlanes: [baseWall] }
         wrapCylinderAnatomical(hs, hit, { weight: h.blend, closure: h.closure, barrierMode, useTemporal, legacyThumb, temporal: useTemporal ? { dt, state: app.temporal[sd] } : null })
-        pushMannequinArmAndHandQuads(sceneQuads, h, hs, { showArm: true })
-        activeArms.push({ arm: h, handState: hs, color: sd === 'L' ? '#38bdf8' : '#c084fc' })
+        const clavSd = app.rigA.scLocal[sd].clone().applyMat4(app.rigA.chestMat)
+        pushMannequinArmAndHandQuads(sceneQuads, h, hs, { showArm: true, clavicleStart: clavSd })
+        activeArms.push({ arm: h, handState: hs, color: sd === 'L' ? '#38bdf8' : '#c084fc', clavicleStart: clavSd })
         probes.push(sample.point)
         if (h.blend > 0.7) {
           const rep = analyzeCylinderGrip(hs, hit)
@@ -2621,8 +2707,9 @@ function stepAndRender(dt) {
         const hs = initWorldHandState(sd === 'L' ? app.handL : app.handR, slot.pose.wristGoal, slot.pose.normal, slot.pose.forward)
         const hit = { centre: sample.point, axis: sample.axis, normal: slot.pose.normal, forward: slot.pose.forward, radius: app.tubeSim.sampleRadiusAt(slot.u), stopPlanes: [baseWall] }
         wrapCylinderAnatomical(hs, hit, { weight: 1, closure: 1, barrierMode, useTemporal, legacyThumb, temporal: useTemporal ? { dt, state: app.temporal[sd] } : null })
-        pushMannequinArmAndHandQuads(sceneQuads, slot.pose, hs, { showArm: true })
-        activeArms.push({ arm: slot.pose, handState: hs, color: sd === 'L' ? '#38bdf8' : '#c084fc' })
+        const clavSd = app.rigA.scLocal[sd].clone().applyMat4(app.rigA.chestMat)
+        pushMannequinArmAndHandQuads(sceneQuads, slot.pose, hs, { showArm: true, clavicleStart: clavSd })
+        activeArms.push({ arm: slot.pose, handState: hs, color: sd === 'L' ? '#38bdf8' : '#c084fc', clavicleStart: clavSd })
         probes.push(sample.point)
         const rep = analyzeCylinderGrip(hs, hit)
         clipMm = Math.max(clipMm, rep.maxClipMm)
@@ -2686,10 +2773,12 @@ function stepAndRender(dt) {
         return clamp(0.10 + barrel + tipGlow, 0.08, 1.0)
       }
 
-      pushMannequinArmAndHandQuads(sceneQuads, lowSlot.pose, hsLow, { showArm: true })
-      pushMannequinArmAndHandQuads(sceneQuads, tipArm, hsTip, { showArm: true })
-      activeArms.push({ arm: lowSlot.pose, handState: hsLow, color: lowSlot.side === 'L' ? '#38bdf8' : '#c084fc' })
-      activeArms.push({ arm: tipArm, handState: hsTip, color: '#f472b6' })
+      const clavLow = app.rigA.scLocal[lowSlot.side].clone().applyMat4(app.rigA.chestMat)
+      const clavTip = app.rigA.scLocal[tipSide].clone().applyMat4(app.rigA.chestMat)
+      pushMannequinArmAndHandQuads(sceneQuads, lowSlot.pose, hsLow, { showArm: true, clavicleStart: clavLow })
+      pushMannequinArmAndHandQuads(sceneQuads, tipArm, hsTip, { showArm: true, clavicleStart: clavTip })
+      activeArms.push({ arm: lowSlot.pose, handState: hsLow, color: lowSlot.side === 'L' ? '#38bdf8' : '#c084fc', clavicleStart: clavLow })
+      activeArms.push({ arm: tipArm, handState: hsTip, color: '#f472b6', clavicleStart: clavTip })
       probes.push(lowSample.point, tipDome.apex)
 
       const repLow = analyzeCylinderGrip(hsLow, hitLow)
@@ -2754,8 +2843,10 @@ function stepAndRender(dt) {
     const skelB = pushMannequinBodyQuads(sceneQuads, app.rigB, { sq: 0, rgb: [188, 174, 226] })
     pushIdleMannequinArm(sceneQuads, app.rigA, 'R', [164, 194, 228], 0.74)
     pushIdleMannequinArm(sceneQuads, app.rigB, 'L', [188, 174, 226], 0.74)
-    pushMannequinArmAndHandQuads(sceneQuads, res.armA, res.handStateA, { showArm: true, rgbArm: [182, 210, 240] })
-    pushMannequinArmAndHandQuads(sceneQuads, res.armB, res.handStateB, { showArm: true, rgbArm: [204, 188, 240] })
+    const clavA = app.rigA.scLocal.L.clone().applyMat4(app.rigA.chestMat)
+    const clavB = app.rigB.scLocal.R.clone().applyMat4(app.rigB.chestMat)
+    pushMannequinArmAndHandQuads(sceneQuads, res.armA, res.handStateA, { showArm: true, clavicleStart: clavA, rgbArm: [182, 210, 240] })
+    pushMannequinArmAndHandQuads(sceneQuads, res.armB, res.handStateB, { showArm: true, clavicleStart: clavB, rgbArm: [204, 188, 240] })
     renderShadedSceneQuads(cam, sceneQuads)
 
     const uH = res.armA.forward.clone(), vH = new Vec3().crossVectors(res.armA.normal, uH).normalize()
@@ -2763,8 +2854,8 @@ function stepAndRender(dt) {
       const [cr, cg, cb] = femRGB(1 - r * 0.2)
       drawRing3D(cam, res.midpointWorld, res.armA.normal, r * 0.014, r * 0.014, uH, vH, `rgba(${Math.round(cr)},${Math.round(cg)},${Math.round(cb)},0.85)`, 1.8, 0.8, '#f97316')
     }
-    drawSkeletonOverlay(cam, skelA, [{ arm: res.armA, handState: res.handStateA, color: '#38bdf8' }], '#38bdf8')
-    drawSkeletonOverlay(cam, skelB, [{ arm: res.armB, handState: res.handStateB, color: '#c084fc' }], '#c084fc')
+    drawSkeletonOverlay(cam, skelA, [{ arm: res.armA, handState: res.handStateA, color: '#38bdf8', clavicleStart: clavA }], '#38bdf8')
+    drawSkeletonOverlay(cam, skelB, [{ arm: res.armB, handState: res.handStateB, color: '#c084fc', clavicleStart: clavB }], '#c084fc')
     drawCollidersOverlay(cam, bRes.actorCapsules, capsB, res.armA)
     drawSensorProbe(cam, res.midpointWorld, 1.0)
     drawGrabRingHint(cam, res.midpointWorld)
@@ -2808,8 +2899,9 @@ function stepAndRender(dt) {
       const hs = initWorldHandState(s === 'L' ? app.handL : app.handR, h.wristGoal, h.normal, h.forward)
       const hit = { centre: sample.point, axis: sample.axis, normal: h.normal, forward: h.forward, radius: sample.radius, target: limb, stopPlanes: limb.stopPlanes }
       wrapCylinderAnatomical(hs, hit, { weight: h.blend, closure: h.closure, barrierMode, useTemporal, legacyThumb, temporal: useTemporal ? { dt, state: app.temporal[s] } : null })
-      pushMannequinArmAndHandQuads(sceneQuads, h, hs, { showArm: true })
-      activeArms.push({ arm: h, handState: hs, color: s === 'L' ? '#38bdf8' : '#c084fc' })
+      const clavS = app.rigA.scLocal[s].clone().applyMat4(app.rigA.chestMat)
+      pushMannequinArmAndHandQuads(sceneQuads, h, hs, { showArm: true, clavicleStart: clavS })
+      activeArms.push({ arm: h, handState: hs, color: s === 'L' ? '#38bdf8' : '#c084fc', clavicleStart: clavS })
       if (h.blend > 0.7) {
         const rep = analyzeCylinderGrip(hs, hit)
         clipMm = Math.max(clipMm, rep.maxClipMm); fa = h.faDot
@@ -2874,8 +2966,9 @@ function stepAndRender(dt) {
       const hs = initWorldHandState(sd === 'L' ? app.handL : app.handR, h.wristGoal, h.normal, h.forward)
       const hit = { centre: sample.point, axis: sample.axis, normal: h.normal, forward: h.forward, radius: sample.radius, stopPlanes: rail.stopPlanes }
       wrapCylinderAnatomical(hs, hit, { weight: h.blend, closure: h.closure, barrierMode, useTemporal, legacyThumb, temporal: useTemporal ? { dt, state: app.temporal[sd] } : null })
-      pushMannequinArmAndHandQuads(sceneQuads, h, hs, { showArm: true })
-      activeArms.push({ arm: h, handState: hs, color: sd === 'L' ? '#38bdf8' : '#c084fc' })
+      const clavSd = app.rigA.scLocal[sd].clone().applyMat4(app.rigA.chestMat)
+      pushMannequinArmAndHandQuads(sceneQuads, h, hs, { showArm: true, clavicleStart: clavSd })
+      activeArms.push({ arm: h, handState: hs, color: sd === 'L' ? '#38bdf8' : '#c084fc', clavicleStart: clavSd })
       if (h.blend > 0.75) {
         const rep = analyzeCylinderGrip(hs, hit)
         clipMm = Math.max(clipMm, rep.maxClipMm); enc = Math.max(enc, rep.enclosureDeg)
@@ -2951,6 +3044,7 @@ window.__CONTINUUM_DEMO__ = {
     drawnTriCount: app.drawnTriCount,
     pullMm: +(Math.hypot(app.pullOut, app.pullX, app.pullY) * 1000).toFixed(2),
     auto: app.auto,
+    showBody: app.showBody,
     showSkeleton: app.showSkeleton,
     showColliders: app.showColliders,
     rx: +app.rx.toFixed(3),
