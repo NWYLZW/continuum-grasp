@@ -33,13 +33,13 @@ import {
   computeDomeContactPose,
   applyDomeContactFingers,
   solveBilateralHandHold
-} from './src/index.js?v=11'
+} from './src/index.js?v=14'
 import {
   createCanonicalHandRig,
   initWorldHandState,
   wrapCylinderAnatomical,
   analyzeCylinderGrip
-} from './src/anatomical-hand.js?v=11'
+} from './src/anatomical-hand.js?v=14'
 import {
   createActorRig,
   setRigChestPose,
@@ -47,16 +47,29 @@ import {
   computeClavicleKinematics,
   createDynamicGraspFSM,
   createDualHandCoordinator
-} from './src/grasp-fsm.js?v=11'
+} from './src/grasp-fsm.js?v=14'
 import {
   buildBodyCollisionCapsules,
   resolveActorBodyCollisionXZ,
   solveCollisionFreeArmIK
-} from './src/contact-target.js?v=11'
+} from './src/contact-target.js?v=14'
+import {
+  createGLRenderer,
+  buildSmoothGridFemMesh
+} from './gl-renderer.js?v=14'
+import {
+  skinHandMeshDQS,
+  buildMuscularArmMesh,
+  getLastHandMeshBuildMs
+} from './hand-mesh.js?v=14'
 
 const urlParams = new URLSearchParams(window.location.search)
 const IS_POSTER = urlParams.get('poster') === '1'
 if (IS_POSTER) document.body.classList.add('poster-mode')
+
+const glCanvas = document.getElementById('glCanvas')
+const glRenderer = createGLRenderer(glCanvas)
+const glFrame = { skinMeshes: [], femMeshes: [], contactPt: null }
 
 const canvas = document.getElementById('viewportCanvas')
 const ctx = canvas.getContext('2d')
@@ -929,6 +942,25 @@ function pushOrientedQuad(quads, v0, v1, v2, v3, outRef, props) {
 }
 
 function renderShadedSceneQuads(cam, quads) {
+  if (glRenderer) {
+    const fWire = clamp((app.trisScale - 0.50) / 1.50, 0, 1)
+    const wireAlpha = lerp(0.26, 0.14, fWire)
+    const showDiag = app.topo === 'tris'
+    for (let i = 0; i < glFrame.femMeshes.length; i++) {
+      glRenderer.drawFemMesh(glFrame.femMeshes[i], { showDiag, wireAlpha })
+    }
+    const contactOpts = glFrame.contactPt ? { point: glFrame.contactPt, radius: 0.052 } : null
+    for (let i = 0; i < glFrame.skinMeshes.length; i++) {
+      glRenderer.drawSkinMesh(glFrame.skinMeshes[i], contactOpts)
+    }
+    if (quads.length > 0) {
+      glRenderer.drawPorcelainQuads(quads)
+    }
+    app.triCount = glRenderer.getRenderedTriCount()
+    app.drawnTriCount = app.triCount
+    return
+  }
+
   const isTris = app.topo === 'tris'
   const list = []
   const ex = cam.eye.x, ey = cam.eye.y, ez = cam.eye.z
@@ -1319,6 +1351,23 @@ function pushMannequinBodyQuads(quads, rig, opts = {}) {
  */
 function pushMannequinArmAndHandQuads(quads, arm, handState, opts = {}) {
   const tess = getTessConfig()
+  if (glRenderer) {
+    if (opts.showArm !== false && arm) {
+      const armMesh = buildMuscularArmMesh(arm, handState, {
+        radialSegs: Math.max(14, tess.limbRad + 6),
+        upperRings: Math.max(9, tess.limbRings * 3),
+        foreRings: Math.max(11, tess.limbRings * 3 + 2),
+        side: handState?.side || 'R'
+      })
+      if (armMesh) glFrame.skinMeshes.push(armMesh)
+    }
+    if (handState) {
+      const handMesh = skinHandMeshDQS(handState, opts.showArm !== false ? arm : null)
+      if (handMesh) glFrame.skinMeshes.push(handMesh)
+    }
+    return
+  }
+
   const rgbArm = opts.rgbArm || [216, 206, 198]
   const rgbHand = opts.rgbHand || [226, 211, 198]
   const rgbPalmAO = opts.rgbPalmAO || [205, 187, 173]
@@ -1830,10 +1879,11 @@ function conformHandFingersToFemSurface(handState, surfPose, opts = {}) {
       const d1 = queryFemTorsoSDF(_pt2, 2).sdf - rSkin1
       const d2 = queryFemTorsoSDF(_pt3, 2).sdf - rSkin2
       const err0 = d0 - targetSurfOffset
-      const deep0 = Math.max(0, (-softPress - 0.0005) - d0)
-      const deep1 = Math.max(0, (-softPress - 0.0005) - d1)
-      const deep2 = Math.max(0, (-softPress - 0.0005) - d2)
-      return 2200 * err0 * err0 + deep0 * (90 + 160000 * deep0) + deep1 * (80 + 130000 * deep1) + deep2 * (80 + 130000 * deep2) + 0.04 * (ang - 0.14) * (ang - 0.14)
+      const deep0 = Math.max(0, (-softPress - 0.0003) - d0)
+      const deep1 = Math.max(0, (-softPress - 0.0002) - d1)
+      const deep2 = Math.max(0, (-softPress - 0.0002) - d2)
+      const tipSink = Math.max(0, (-softPress * 0.4) - d2)
+      return 2200 * err0 * err0 + 850 * tipSink * tipSink + deep0 * (100 + 180000 * deep0) + deep1 * (120 + 220000 * deep1) + deep2 * (140 + 240000 * deep2) + 0.04 * (ang - 0.14) * (ang - 0.14)
     }
     let bestOpp = 0.14, bestOppSc = Infinity
     for (let si = 0; si <= 18; si++) {
@@ -1962,7 +2012,41 @@ function conformHandFingersToFemSurface(handState, surfPose, opts = {}) {
   }
 }
 
-function pushContinuousFemChestQuads(quads, activeDomeCenter, probes, webCenter, squeezeAmt, timeS, isCup) {
+function buildLiveHandFemColliders(handState) {
+  if (!handState) return null
+  const cols = []
+  const chains = handState.rig.chains
+  const wr = handState.wristPos
+  for (let di = 0; di < chains.length; di++) {
+    const ch = chains[di]
+    const mats = handState.matrices[ch.key]
+    const isThumb = ch.thumb
+    let prev = ch.start.clone().applyMat4(mats[0])
+    const rSc = isThumb ? [1.08, 1.02, 0.94] : [1.02, 0.94, 0.84]
+    for (let j = 0; j < 3; j++) {
+      const next = ch.parts[j].clone().applyMat4(mats[j])
+      const r = ch.radii[j] * rSc[j]
+      cols.push({
+        ax: prev.x, ay: prev.y, az: prev.z,
+        bx: next.x, by: next.y, bz: next.z,
+        r
+      })
+      prev = next
+    }
+  }
+  // Add 3 palm cushion capsules bridging wrist -> index / middle / pinky MCP so palm never gets sliced either
+  for (const di of [1, 2, 4]) {
+    const mcp = chains[di].start.clone().applyMat4(handState.matrices[chains[di].key][0])
+    cols.push({
+      ax: wr.x, ay: wr.y, az: wr.z,
+      bx: mcp.x, by: mcp.y, bz: mcp.z,
+      r: 0.0115
+    })
+  }
+  return cols
+}
+
+function pushContinuousFemChestQuads(quads, activeDomeCenter, probes, webCenter, squeezeAmt, timeS, isCup, handColliders = null) {
   if (!isCup) {
     // Head-pat mode: continuous spherical crown FEM mesh
     const nLat = 16, nLon = 26
@@ -1986,9 +2070,15 @@ function pushContinuousFemChestQuads(quads, activeDomeCenter, probes, webCenter,
             strain += (ind * 1000) / 8.0
           }
         }
-        row.push({ p, heat: clamp(strain, 0.08, 1.0) })
+        const h = clamp(strain, 0.08, 1.0)
+        row.push({ p, heat: h, rgb: femRGB(h) })
       }
       grid.push(row)
+    }
+    if (glRenderer) {
+      const m = buildSmoothGridFemMesh(grid, true)
+      if (m) glFrame.femMeshes.push(m)
+      return
     }
     for (let il = 0; il < nLat; il++) {
       for (let ia = 0; ia < nLon; ia++) {
@@ -2018,6 +2108,7 @@ function pushContinuousFemChestQuads(quads, activeDomeCenter, probes, webCenter,
 
       let indent = 0
       let bulge = 0
+      let confPushZ = 0
       if (probes.length && squeezeAmt > 0.01) {
         const indScale = isPull ? 0.32 : 1.0
         for (let k = 0; k < probes.length; k++) {
@@ -2032,18 +2123,83 @@ function pushContinuousFemChestQuads(quads, activeDomeCenter, probes, webCenter,
           const dw = p.distanceTo(webCenter) / 0.044
           if (dw < 2.6) bulge += 0.008 * squeezeAmt * Math.exp(-2.0 * dw * dw)
         }
+
+        // Attenuate outward bulge smoothly to 0 underneath the hand & all 15 digit phalanges
+        // so volume-conserving bulge only rises in open skin around the hand & free webs!
+        if (handColliders && handColliders.length > 0) {
+          let minCapDist = 1e9
+          for (let ci = 0; ci < handColliders.length; ci++) {
+            const c = handColliders[ci]
+            const abx = c.bx - c.ax, aby = c.by - c.ay, abz = c.bz - c.az
+            const len2 = abx * abx + aby * aby + abz * abz
+            const tSeg = len2 > 1e-10 ? clamp(((p.x - c.ax) * abx + (p.y - c.ay) * aby + (p.z - c.az) * abz) / len2, 0, 1) : 0
+            const qx = c.ax + abx * tSeg, qy = c.ay + aby * tSeg, qz = c.az + abz * tSeg
+            const d3 = Math.hypot(p.x - qx, p.y - qy, p.z - qz) - c.r
+            if (d3 < minCapDist) minCapDist = d3
+          }
+          const rawMask = clamp(1.0 - (minCapDist - 0.002) / 0.014, 0.0, 1.0)
+          const underHandMask = rawMask * rawMask * (3.0 - 2.0 * rawMask)
+          bulge *= (1.0 - underHandMask)
+        }
+
         const activeMask = Math.exp(-Math.pow((p.x - activeDomeCenter.x) / 0.12, 2))
         p.z += (indent * 1.15 - bulge * 0.72)
         p.y += (isPull ? 0.002 : 0.0075) * squeezeAmt * baseHeight * activeMask
       }
 
+      // Physical soft-tissue conformity push: guarantee deformed FEM mesh always hugs UNDERNEATH
+      // every finger phalanx, the entire thumb tip, and the palm (zero hardware Z-buffer slicing!)
+      if (handColliders && handColliders.length > 0) {
+        // Local inward torso direction (points +Z on front chest, curving inward on steep outer flanks)
+        let inX = -p.x * 0.55, inZ = (0.44 - p.z)
+        const inL = Math.hypot(inX, inZ) || 1
+        inX /= inL; inZ /= inL
+        const skirt = 0.0060
+        for (let ci = 0; ci < handColliders.length; ci++) {
+          const c = handColliders[ci]
+          const abx = c.bx - c.ax, aby = c.by - c.ay, abz = c.bz - c.az
+          const len2 = abx * abx + aby * aby + abz * abz
+          const tSeg = len2 > 1e-10 ? clamp(((p.x - c.ax) * abx + (p.y - c.ay) * aby + (p.z - c.az) * abz) / len2, 0, 1) : 0
+          const qx = c.ax + abx * tSeg, qy = c.ay + aby * tSeg, qz = c.az + abz * tSeg
+          // Signed depth of p relative to q along local inward direction (negative = p is IN FRONT of capsule!)
+          const rx = p.x - qx, ry = p.y - qy, rz = p.z - qz
+          const depthIn = rx * inX + rz * inZ
+          if (depthIn < -0.036 || depthIn > c.r + 0.012) continue
+          const perpX = rx - inX * depthIn, perpZ = rz - inZ * depthIn
+          const dPerp = Math.hypot(perpX, ry, perpZ)
+          const rPad = c.r + 0.0034
+          if (dPerp < rPad + skirt) {
+            let targetDepth
+            if (dPerp < rPad) {
+              targetDepth = Math.sqrt(Math.max(0, rPad * rPad - dPerp * dPerp))
+            } else {
+              const sT = 1.0 - (dPerp - rPad) / skirt
+              const smooth = sT * sT * (3.0 - 2.0 * sT)
+              targetDepth = lerp(depthIn, 0.0022, smooth)
+            }
+            const push = targetDepth - depthIn
+            if (push > confPushZ) confPushZ = push
+          }
+        }
+        if (confPushZ > 0) {
+          p.x += inX * confPushZ
+          p.z += inZ * confPushZ
+        }
+      }
+
       // Luminous NatuPy rainbow contour: vivid sapphire flanks -> cyan mounds -> golden/crimson squish OR tensile root+peak strain!
-      const strainMm = (indent * 1.55 + bulge * 1.10) * 1000 + pullStrain * 0.92
+      const strainMm = (indent * 1.55 + bulge * 1.10 + confPushZ * 1.15) * 1000 + pullStrain * 0.92
       const baseContour = 0.06 + 0.38 * Math.pow(clamp(baseHeight, 0, 1), 0.78) + Math.abs(ripple) * 40
       const heat = clamp(baseContour + strainMm / (isPull ? 16.5 : 13.0), 0.04, 1.0)
-      row.push({ p, heat })
+      row.push({ p, heat, rgb: femRGB(heat) })
     }
     grid.push(row)
+  }
+
+  if (glRenderer) {
+    const m = buildSmoothGridFemMesh(grid, false)
+    if (m) glFrame.femMeshes.push(m)
+    return
   }
 
   for (let iy = 0; iy < ny; iy++) {
@@ -2076,20 +2232,26 @@ function pushTubeFemQuads(quads, sampleFn, lengthSteps, radialSteps, strainFn, c
     for (let j = 0; j <= rSteps; j++) {
       const a = (j / rSteps) * Math.PI * 2
       const pt = s.point.clone().addScaled(s.uVec, Math.cos(a) * s.rx).addScaled(s.vVec, Math.sin(a) * s.ry)
-      row.push({ p: pt, heat: strainFn(u, a, pt) })
+      const h = strainFn(u, a, pt)
+      row.push({ p: pt, heat: h, rgb: femRGB(h) })
     }
     grid.push(row)
   }
-  for (let i = 0; i < lSteps; i++) {
-    for (let j = 0; j < rSteps; j++) {
-      const a = grid[i][j], b = grid[i][j + 1], c = grid[i + 1][j + 1], d = grid[i + 1][j]
-      const h = 0.25 * (a.heat + b.heat + c.heat + d.heat)
-      quads.push({
-        v0: a.p, v1: b.p, v2: c.p, v3: d.p,
-        rgb: femRGB(h),
-        alpha: 0.94, spec: 0.42, rim: 0.38,
-        wire: `rgba(255,255,255,${lerp(0.10, 0.24, h)})`, wireW: 0.48
-      })
+  if (glRenderer) {
+    const m = buildSmoothGridFemMesh(grid, true)
+    if (m) glFrame.femMeshes.push(m)
+  } else {
+    for (let i = 0; i < lSteps; i++) {
+      for (let j = 0; j < rSteps; j++) {
+        const a = grid[i][j], b = grid[i][j + 1], c = grid[i + 1][j + 1], d = grid[i + 1][j]
+        const h = 0.25 * (a.heat + b.heat + c.heat + d.heat)
+        quads.push({
+          v0: a.p, v1: b.p, v2: c.p, v3: d.p,
+          rgb: femRGB(h),
+          alpha: 0.94, spec: 0.42, rim: 0.38,
+          wire: `rgba(255,255,255,${lerp(0.10, 0.24, h)})`, wireW: 0.48
+        })
+      }
     }
   }
   // Optional rounded hemispherical dome cap on the front tip of the elastic tube!
@@ -2109,19 +2271,25 @@ function pushTubeFemQuads(quads, sampleFn, lengthSteps, radialSteps, strainFn, c
           .addScaled(tipAxis, sr * sTip.rx * 1.15)
           .addScaled(sTip.uVec, Math.cos(a) * sTip.rx * cr)
           .addScaled(sTip.vVec, Math.sin(a) * sTip.ry * cr)
-        row.push({ p: pt, heat: strainFn(1.0 + 0.08 * sr, a, pt) })
+        const h = strainFn(1.0 + 0.08 * sr, a, pt)
+        row.push({ p: pt, heat: h, rgb: femRGB(h) })
       }
       cGrid.push(row)
     }
-    for (let ir = 0; ir < capRings; ir++) {
-      for (let j = 0; j < rSteps; j++) {
-        const a = cGrid[ir][j], b = cGrid[ir][j + 1], c = cGrid[ir + 1][j + 1], d = cGrid[ir + 1][j]
-        const h = 0.25 * (a.heat + b.heat + c.heat + d.heat)
-        quads.push({
-          v0: a.p, v1: b.p, v2: c.p, v3: d.p,
-          rgb: femRGB(h), alpha: 0.96, spec: 0.45, rim: 0.42,
-          wire: `rgba(255,255,255,${lerp(0.12, 0.26, h)})`, wireW: 0.46
-        })
+    if (glRenderer) {
+      const mCap = buildSmoothGridFemMesh(cGrid, true)
+      if (mCap) glFrame.femMeshes.push(mCap)
+    } else {
+      for (let ir = 0; ir < capRings; ir++) {
+        for (let j = 0; j < rSteps; j++) {
+          const a = cGrid[ir][j], b = cGrid[ir][j + 1], c = cGrid[ir + 1][j + 1], d = cGrid[ir + 1][j]
+          const h = 0.25 * (a.heat + b.heat + c.heat + d.heat)
+          quads.push({
+            v0: a.p, v1: b.p, v2: c.p, v3: d.p,
+            rgb: femRGB(h), alpha: 0.96, spec: 0.45, rim: 0.42,
+            wire: `rgba(255,255,255,${lerp(0.12, 0.26, h)})`, wireW: 0.46
+          })
+        }
       }
     }
   }
@@ -2375,6 +2543,12 @@ function stepAndRender(dt) {
 
   const cam = makeCamera(W, H)
   app.lastCam = cam
+  if (glRenderer) {
+    glRenderer.beginFrame(W, H, dpr, cam)
+    glFrame.skinMeshes.length = 0
+    glFrame.femMeshes.length = 0
+    glFrame.contactPt = null
+  }
   const barrierMode = app.hardClip ? 'hard_clip' : 'quadratic'
   const useTemporal = !app.hardClip
   const legacyThumb = app.legacyThumb
@@ -2713,6 +2887,7 @@ function stepAndRender(dt) {
     app.wristLateralBendDeg = outOfReach ? 0 : (sol.wristLateralBendDeg ?? 0)
     app.wristInPlaneDeg = outOfReach ? 0 : (sol.wristInPlaneDeg ?? 0)
     app.lastGrabHandleWorld.copy(pose.contactPoint)
+    if (!outOfReach) glFrame.contactPt = pose.contactPoint
 
     // Force controls indentation depth & FEM strain intensity, NOT lifting the hand off the chest!
     const squeezeBase = isCup
@@ -2785,8 +2960,9 @@ function stepAndRender(dt) {
       }
     }
 
-    // 2. Continuous NatuPy-Grade Sculpted Teardrop FEM Chest Shell
-    pushContinuousFemChestQuads(sceneQuads, activeDome.center, probes, webCenter, squeezePulse, t, isCup)
+    // 2. Continuous NatuPy-Grade Sculpted Teardrop FEM Chest Shell (with physical hand-capsule conformity!)
+    const handColliders = (!outOfReach && hs && isCup) ? buildLiveHandFemColliders(hs) : null
+    pushContinuousFemChestQuads(sceneQuads, activeDome.center, probes, webCenter, squeezePulse, t, isCup, handColliders)
 
     // 3. Actor featureless 3D frosted porcelain mannequin + volumetric 3D hand
     let actorSkel = null
@@ -3270,6 +3446,8 @@ window.__CONTINUUM_DEMO__ = {
     topo: app.topo,
     triCount: app.triCount,
     drawnTriCount: app.drawnTriCount,
+    webglActive: Boolean(glRenderer),
+    handMeshInitMs: +getLastHandMeshBuildMs().toFixed(2),
     pullMm: +(Math.hypot(app.pullOut, app.pullX, app.pullY) * 1000).toFixed(2),
     auto: app.auto,
     showBody: app.showBody,

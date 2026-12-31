@@ -15,11 +15,12 @@
   <meta name="twitter:title" content="ContinuumGrasp — The science of natural touch, grip &amp; soft-tissue squish." />
   <meta name="twitter:description" content="Real-time <1ms/frame persistent grasp, SE(3) ergonomics, 2-DOF CMC thumb closure, and FEM soft-tissue deformation. Pure JS ES modules, zero dependencies." />
   <meta name="twitter:image" content="https://raw.githubusercontent.com/NWYLZW/continuum-grasp/main/og-preview.png" />
-  <link rel="stylesheet" href="./demo.css?v=11" />
+  <link rel="stylesheet" href="./demo.css?v=14" />
 </head>
 <body>
   <!-- Full-Bleed Edge-to-Edge 3D Studio Hero Stage -->
   <section class="studio-hero" id="studioHero">
+    <canvas id="glCanvas" aria-hidden="true"></canvas>
     <canvas id="viewportCanvas" aria-label="Interactive 3D ContinuumGrasp FEM & Mannequin Viewport"></canvas>
 
     <!-- Poster Overlay (only visible in ?poster=1 for 1200x630 og-preview.png) -->
@@ -545,6 +546,6 @@
     </div>
   </footer>
 
-  <script type="module" src="./demo.js?v=11"></script>
+  <script type="module" src="./demo.js?v=14"></script>
 </body>
 </html>
