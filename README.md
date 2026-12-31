@@ -6,7 +6,7 @@
 ![ContinuumGrasp — Real-Time FEM Soft-Tissue & Persistent Grasp Engine](./og-preview.png)
 
 🌐 **Interactive 3D FEM Showcase:** [https://nwylzw.github.io/continuum-grasp/](https://nwylzw.github.io/continuum-grasp/)  
-📄 **Academic Paper Draft:** [`PAPER_OUTLINE.md`](./PAPER_OUTLINE.md)  
+📄 **Academic Paper Draft:** [*ContinuumGrasp: Real-Time Persistent Grasp Maintenance on Parametric and Deformable Continuous Surfaces*](./PAPER_OUTLINE.md) ([`PAPER_OUTLINE.md`](./PAPER_OUTLINE.md))  
 🧪 **Reproducible 9,600-Frame Benchmark:** `node bench/benchmark.mjs`
 
 `continuum-grasp` distills an anatomical grasping, SE(3) ergonomic clavicle–arm IK, hysteresis transition FSM, curved-surface dome contact, bilateral hand-holding, and compliant-tube manipulation architecture into a lightweight, pure ES-module library (`< 1 ms/frame` in Node.js / browser at 60 Hz, zero external dependencies, zero bundled assets).

@@ -288,7 +288,7 @@
           </div>
         </div>
         <div class="abstract-box">
-          Maintaining continuous, anatomically plausible hand contact while characters walk, recline, turn, slide along railings or limbs, cup curved soft surfaces, or hold hands remains a persistent gap in real-time character animation. <strong>ContinuumGrasp</strong> unifies cylindrical, elliptical-limb, curved-dome, and bilateral hand-holding contacts under a single <code>ContactTarget</code> + <code>BoundaryWall</code> representation; localizes ergonomic clavicle–arm IK and polar wrist optimization into the actor's live SE(3) chest frame; stabilizes handoffs and palm-flip regrasps via a hysteresis-debounced FSM; and resolves 15-DOF finger articulation through sequential circle-chord polygon closure coupled with a handedness-invariant 2-DOF CMC thumb opposition + 1-DOF anatomical flexion-hinge solver guarded by a quadratic soft-barrier and barrier-respecting local trust-region temporal filter.
+          Maintaining continuous, anatomically plausible hand contact on parametric and deformable continuous surfaces—while characters walk, recline, turn, slide along railings or limbs, cup curved soft surfaces, or hold hands—remains a persistent gap in real-time character animation. <strong>ContinuumGrasp</strong> unifies cylindrical, elliptical-limb, curved-dome, and bilateral hand-holding contacts under a single <code>ContactTarget</code> + <code>BoundaryWall</code> representation; localizes ergonomic clavicle–arm IK and polar wrist optimization into the actor's live SE(3) chest frame; stabilizes handoffs and palm-flip regrasps via a hysteresis-debounced FSM; and resolves 15-DOF finger articulation through sequential circle-chord polygon closure coupled with a handedness-invariant 2-DOF CMC thumb opposition + 1-DOF anatomical flexion-hinge solver guarded by a quadratic soft-barrier and barrier-respecting local trust-region temporal filter.
         </div>
 
         <div class="pillars">
@@ -529,7 +529,7 @@
         <div class="code-block">
           <button class="copy-btn" id="copyBibBtn">Copy BibTeX</button>
 <pre id="bibtexCode" style="margin:0;">@misc{continuumgrasp2026,
-  title  = {ContinuumGrasp: Persistent Anatomically-Plausible Grasp and Soft-Contact Maintenance under Continuous Spatial Transitions},
+  title  = {ContinuumGrasp: Real-Time Persistent Grasp Maintenance on Parametric and Deformable Continuous Surfaces},
   author = {ContinuumGrasp Contributors},
   year   = {2026},
   url    = {https://github.com/NWYLZW/continuum-grasp}
