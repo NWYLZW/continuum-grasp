@@ -33,13 +33,13 @@ import {
   computeDomeContactPose,
   applyDomeContactFingers,
   solveBilateralHandHold
-} from './src/index.js?v=10'
+} from './src/index.js?v=11'
 import {
   createCanonicalHandRig,
   initWorldHandState,
   wrapCylinderAnatomical,
   analyzeCylinderGrip
-} from './src/anatomical-hand.js?v=10'
+} from './src/anatomical-hand.js?v=11'
 import {
   createActorRig,
   setRigChestPose,
@@ -47,12 +47,12 @@ import {
   computeClavicleKinematics,
   createDynamicGraspFSM,
   createDualHandCoordinator
-} from './src/grasp-fsm.js?v=10'
+} from './src/grasp-fsm.js?v=11'
 import {
   buildBodyCollisionCapsules,
   resolveActorBodyCollisionXZ,
   solveCollisionFreeArmIK
-} from './src/contact-target.js?v=10'
+} from './src/contact-target.js?v=11'
 
 const urlParams = new URLSearchParams(window.location.search)
 const IS_POSTER = urlParams.get('poster') === '1'
@@ -972,9 +972,12 @@ function renderShadedSceneQuads(cam, quads) {
     const rim = (q.rim ?? 0.36) * Math.pow(clamp(1 - Math.abs(ndv), 0, 1), 2.2)
 
     const rgb = q.rgb
-    const r = Math.min(255, Math.round(rgb[0] * diff + 245 * spec + 125 * rim))
-    const g = Math.min(255, Math.round(rgb[1] * diff + 250 * spec + 205 * rim))
-    const bl = Math.min(255, Math.round(rgb[2] * diff + 255 * spec + 255 * rim))
+    const rimR = q.warmRim ? 252 : 125
+    const rimG = q.warmRim ? 236 : 205
+    const rimB = q.warmRim ? 218 : 255
+    const r = Math.min(255, Math.round(rgb[0] * diff + 248 * spec + rimR * rim))
+    const g = Math.min(255, Math.round(rgb[1] * diff + 246 * spec + rimG * rim))
+    const bl = Math.min(255, Math.round(rgb[2] * diff + 242 * spec + rimB * rim))
 
     list.push({
       tri: true,
@@ -982,7 +985,8 @@ function renderShadedSceneQuads(cam, quads) {
       depth: (pa.z + pb.z + pc.z) * 0.3333333 + (q.depthBias ?? 0),
       fill: `rgba(${r},${g},${bl},${q.alpha ?? 0.9})`,
       wire: q.wire || null,
-      wireW: q.wireW ?? 0.48
+      wireW: q.wireW ?? 0.48,
+      seamless: Boolean(q.seamless)
     })
   }
 
@@ -1031,9 +1035,12 @@ function renderShadedSceneQuads(cam, quads) {
     const rim = (q.rim ?? 0.36) * Math.pow(clamp(1 - Math.abs(ndv), 0, 1), 2.2)
 
     const rgb = q.rgb
-    const r = Math.min(255, Math.round(rgb[0] * diff + 245 * spec + 125 * rim))
-    const g = Math.min(255, Math.round(rgb[1] * diff + 250 * spec + 205 * rim))
-    const bl = Math.min(255, Math.round(rgb[2] * diff + 255 * spec + 255 * rim))
+    const rimR = q.warmRim ? 252 : 125
+    const rimG = q.warmRim ? 236 : 205
+    const rimB = q.warmRim ? 218 : 255
+    const r = Math.min(255, Math.round(rgb[0] * diff + 248 * spec + rimR * rim))
+    const g = Math.min(255, Math.round(rgb[1] * diff + 246 * spec + rimG * rim))
+    const bl = Math.min(255, Math.round(rgb[2] * diff + 242 * spec + rimB * rim))
 
     list.push({
       tri: false,
@@ -1041,13 +1048,15 @@ function renderShadedSceneQuads(cam, quads) {
       depth: 0.25 * (p0.z + p1.z + p2.z + p3.z) + (q.depthBias ?? 0),
       fill: `rgba(${r},${g},${bl},${q.alpha ?? 0.9})`,
       wire: q.wire || null,
-      wireW: q.wireW ?? 0.55
+      wireW: q.wireW ?? 0.55,
+      seamless: Boolean(q.seamless)
     })
   }
 
   app.drawnTriCount = isTris ? list.length : list.length * 2
   list.sort((a, b) => b.depth - a.depth)
   ctx.save()
+  ctx.lineJoin = 'round'
   for (let i = 0; i < list.length; i++) {
     const f = list[i]
     ctx.beginPath()
@@ -1061,6 +1070,10 @@ function renderShadedSceneQuads(cam, quads) {
     if (f.wire) {
       ctx.strokeStyle = f.wire
       ctx.lineWidth = f.wireW
+      ctx.stroke()
+    } else if (f.seamless) {
+      ctx.strokeStyle = f.fill
+      ctx.lineWidth = 0.85
       ctx.stroke()
     }
   }
@@ -1077,10 +1090,11 @@ function pushCapsuleQuads(quads, a, b, rA, rB, nRad, rgb, alpha = 0.86, opts = {
   const nRings = opts.rings ?? 4
   const rings = []
   const ringCenters = []
+  const endTaperVal = opts.endTaper ?? 0.86
   for (let ir = 0; ir <= nRings; ir++) {
     const t = ir / nRings
     const pt = a.clone().lerp(b, t)
-    const endTaper = ir === 0 || ir === nRings ? 0.86 : 1.0
+    const endTaper = ir === 0 || ir === nRings ? endTaperVal : 1.0
     const r = lerp(rA, rB, t) * endTaper
     const ring = []
     for (let ia = 0; ia <= nRad; ia++) {
@@ -1095,6 +1109,8 @@ function pushCapsuleQuads(quads, a, b, rA, rB, nRad, rgb, alpha = 0.86, opts = {
     ambient: opts.ambient ?? 0.36,
     spec: opts.spec ?? 0.34,
     rim: opts.rim ?? 0.40,
+    warmRim: Boolean(opts.warmRim),
+    seamless: Boolean(opts.seamless),
     wire: opts.wire || null,
     cullBack: true,
     depthBias: opts.depthBias ?? 0
@@ -1129,6 +1145,8 @@ function pushEllipsoidQuads(quads, center, frame, rx, ry, rz, nLat, nLon, rgb, a
     ambient: opts.ambient ?? 0.36,
     spec: opts.spec ?? 0.36,
     rim: opts.rim ?? 0.42,
+    warmRim: Boolean(opts.warmRim),
+    seamless: Boolean(opts.seamless),
     wire: opts.wire || null,
     cullBack: true,
     depthBias: opts.depthBias ?? 0
@@ -1136,6 +1154,45 @@ function pushEllipsoidQuads(quads, center, frame, rx, ry, rz, nLat, nLon, rgb, a
   for (let il = 0; il < nLat; il++) {
     for (let ia = 0; ia < nLon; ia++) {
       pushOrientedQuad(quads, grid[il][ia], grid[il][ia + 1], grid[il + 1][ia + 1], grid[il + 1][ia], center, props)
+    }
+  }
+}
+
+/**
+ * Push a smooth hemispherical fingertip dome cap oriented along `axis` (unit distal direction).
+ */
+function pushDomeCapQuads(quads, baseCenter, axis, radius, tipLen, nLat, nLon, rgb, alpha, opts = {}) {
+  const { U, V } = buildOrthonormalBasis(axis)
+  const grid = []
+  for (let il = 0; il <= nLat; il++) {
+    const phi = (il / nLat) * (Math.PI * 0.5)
+    const cp = Math.cos(phi), sp = Math.sin(phi)
+    const row = []
+    for (let ia = 0; ia <= nLon; ia++) {
+      const th = (ia / nLon) * Math.PI * 2
+      row.push(
+        baseCenter.clone()
+          .addScaled(U, Math.cos(th) * radius * cp)
+          .addScaled(V, Math.sin(th) * radius * cp)
+          .addScaled(axis, tipLen * sp)
+      )
+    }
+    grid.push(row)
+  }
+  const props = {
+    rgb, alpha,
+    ambient: opts.ambient ?? 0.35,
+    spec: opts.spec ?? 0.24,
+    rim: opts.rim ?? 0.24,
+    warmRim: Boolean(opts.warmRim),
+    seamless: Boolean(opts.seamless),
+    cullBack: true,
+    depthBias: opts.depthBias ?? 0
+  }
+  const refCenter = baseCenter.clone().addScaled(axis, -radius * 0.35)
+  for (let il = 0; il < nLat; il++) {
+    for (let ia = 0; ia < nLon; ia++) {
+      pushOrientedQuad(quads, grid[il][ia], grid[il][ia + 1], grid[il + 1][ia + 1], grid[il + 1][ia], refCenter, props)
     }
   }
 }
@@ -1251,69 +1308,240 @@ function pushMannequinBodyQuads(quads, rig, opts = {}) {
 }
 
 /**
- * Push a sculpted 3D volumetric porcelain mannequin arm & 5-finger articulated hand.
+ * Push a sculpted 3D warm-porcelain / satin-ivory studio arm & anatomical 5-finger hand:
+ *  - Cohesive satin-ivory porcelain surface shading across wrist, palm, thenar eminence,
+ *    inter-digital webs, all 4 fingers, and thumb (zero detached yellow thumb fill!).
+ *  - Multi-ring contoured lofted palm tapering smoothly from oval wrist cuff into a curved
+ *    anatomical MCP arch (middle 0mm, index -4mm, ring -5mm, pinky -13mm) with palmar cushion.
+ *  - Seamless fleshy thenar eminence & 1st web (purlicue) bridging radial palm to thumb CMC->MCP.
+ *  - Realistic finger proportions (middle 1.00x, ring 0.93x, index 0.92x, pinky 0.74x; meatier thumb),
+ *    closer natural splay, tapered phalanges, rounded MCP/PIP/DIP knuckles, and smooth dome fingertips.
  */
 function pushMannequinArmAndHandQuads(quads, arm, handState, opts = {}) {
   const tess = getTessConfig()
-  const rgbArm = opts.rgbArm || [196, 212, 234]
-  const rgbHand = opts.rgbHand || [226, 236, 250]
-  const rgbThumb = opts.rgbThumb || [252, 230, 162]
-  const alpha = opts.alpha ?? 0.92
+  const rgbArm = opts.rgbArm || [216, 206, 198]
+  const rgbHand = opts.rgbHand || [226, 211, 198]
+  const rgbPalmAO = opts.rgbPalmAO || [205, 187, 173]
+  const alpha = opts.alpha ?? 0.94
   const bias = opts.handBias ?? -0.006
+  const handMat = { ambient: 0.36, spec: 0.22, rim: 0.22, warmRim: true, seamless: true, depthBias: bias }
+  const armMat = { ambient: 0.36, spec: 0.24, rim: 0.24, warmRim: true, seamless: true }
 
   if (opts.showArm !== false && arm) {
     const wr = arm.wristReached || arm.wristGoal
     const idFr = { left: new Vec3(1, 0, 0), up: new Vec3(0, 1, 0), forward: new Vec3(0, 0, 1) }
     if (!app.showBody) {
-      // Sculpted shoulder deltoid cap & optional clavicle bar so isolated arm looks sleek & complete
-      pushEllipsoidQuads(quads, arm.shoulder, idFr, 0.039, 0.039, 0.039, tess.capLat, tess.capLon, rgbArm, alpha)
+      pushEllipsoidQuads(quads, arm.shoulder, idFr, 0.039, 0.039, 0.039, tess.capLat, tess.capLon, rgbArm, alpha, armMat)
       if (opts.clavicleStart) {
-        pushCapsuleQuads(quads, opts.clavicleStart, arm.shoulder, 0.014, 0.023, Math.max(6, tess.limbRad - 2), rgbArm, alpha * 0.88, { rings: 2 })
-        pushEllipsoidQuads(quads, opts.clavicleStart, idFr, 0.015, 0.015, 0.015, Math.max(4, tess.capLat - 1), Math.max(6, tess.capLon - 2), rgbArm, alpha * 0.88)
+        pushCapsuleQuads(quads, opts.clavicleStart, arm.shoulder, 0.014, 0.023, Math.max(6, tess.limbRad - 2), rgbArm, alpha * 0.90, { ...armMat, rings: 2 })
+        pushEllipsoidQuads(quads, opts.clavicleStart, idFr, 0.015, 0.015, 0.015, Math.max(4, tess.capLat - 1), Math.max(6, tess.capLon - 2), rgbArm, alpha * 0.90, armMat)
       }
     }
-    pushCapsuleQuads(quads, arm.shoulder, arm.elbow, 0.037, 0.030, tess.limbRad, rgbArm, alpha, { rings: tess.limbRings })
-    pushCapsuleQuads(quads, arm.elbow, wr, 0.029, 0.021, tess.limbRad, rgbArm, alpha, { rings: tess.limbRings, depthBias: bias * 0.5 })
-    pushEllipsoidQuads(quads, arm.elbow, idFr, 0.028, 0.028, 0.028, tess.capLat, tess.capLon, rgbArm, alpha)
+    pushCapsuleQuads(quads, arm.shoulder, arm.elbow, 0.037, 0.030, tess.limbRad, rgbArm, alpha, { ...armMat, rings: tess.limbRings })
+    pushCapsuleQuads(quads, arm.elbow, wr, 0.029, 0.0205, tess.limbRad, rgbArm, alpha, { ...armMat, rings: tess.limbRings, endTaper: 0.96, depthBias: bias * 0.5 })
+    pushEllipsoidQuads(quads, arm.elbow, idFr, 0.0285, 0.0285, 0.0285, tess.capLat, tess.capLon, rgbArm, alpha, armMat)
   }
 
   if (!handState) return
   const chains = handState.rig.chains
   const wr = handState.wristPos
-  const N = handState.normal
-  const thick = 0.011
+  const N = handState.normal.clone().normalize()
+  const F = handState.forward.clone().addScaled(N, -handState.forward.dot(N)).normalize()
 
-  const kIdx = chains[1].start.clone().applyMat4(handState.matrices.index[0])
-  const kMid = chains[2].start.clone().applyMat4(handState.matrices.middle[0])
-  const kPnk = chains[4].start.clone().applyMat4(handState.matrices.pinky[0])
-  const kThm = chains[0].start.clone().applyMat4(handState.matrices.thumb[0])
-  const wrRad = wr.clone().lerp(kThm, 0.55)
-  const wrUln = wr.clone().add(kPnk.clone().sub(kIdx).scale(0.32))
+  const kIdxRaw = chains[1].start.clone().applyMat4(handState.matrices.index[0])
+  const kMidRaw = chains[2].start.clone().applyMat4(handState.matrices.middle[0])
+  const kRngRaw = chains[3].start.clone().applyMat4(handState.matrices.ring[0])
+  const kPnkRaw = chains[4].start.clone().applyMat4(handState.matrices.pinky[0])
+  const tCmc = chains[0].start.clone().applyMat4(handState.matrices.thumb[0])
+  const tMcp = chains[0].parts[0].clone().applyMat4(handState.matrices.thumb[0])
 
-  const palmTop = [wrRad, kIdx, kPnk, wrUln].map(p => p.clone().addScaled(N, thick * 0.55))
-  const palmBot = [wrRad, kIdx, kPnk, wrUln].map(p => p.clone().addScaled(N, -thick * 0.55))
-  const palmCenter = wr.clone().lerp(kMid, 0.5)
-  const palmOpts = { rgb: rgbHand, alpha: 0.96, ambient: 0.40, spec: 0.40, rim: 0.46, cullBack: true, depthBias: bias }
-  pushOrientedQuad(quads, palmTop[0], palmTop[1], palmTop[2], palmTop[3], palmCenter, palmOpts)
-  pushOrientedQuad(quads, palmBot[3], palmBot[2], palmBot[1], palmBot[0], palmCenter, palmOpts)
-  for (let i = 0; i < 4; i++) {
-    const j = (i + 1) % 4
-    pushOrientedQuad(quads, palmTop[i], palmTop[j], palmBot[j], palmBot[i], palmCenter, palmOpts)
-  }
-  pushCapsuleQuads(quads, kIdx, kPnk, 0.010, 0.009, tess.fingerRad, rgbHand, 0.96, { rings: 2, depthBias: bias })
-  pushCapsuleQuads(quads, wr, kMid, 0.016, 0.011, tess.fingerRad, rgbHand, 0.94, { rings: 2, depthBias: bias })
+  // Radial unit axis R (+R toward index/thumb, -R toward pinky/hypothenar)
+  const R = kIdxRaw.clone().sub(kPnkRaw)
+  R.addScaled(N, -R.dot(N)).addScaled(F, -R.dot(F))
+  if (R.lengthSq() < 1e-6) R.crossVectors(F, N)
+  R.normalize()
+  const handFrame = { left: R, up: F, forward: N }
 
-  for (const ch of chains) {
-    const mats = handState.matrices[ch.key]
-    const col = ch.thumb ? rgbThumb : rgbHand
-    let prev = ch.start.clone().applyMat4(mats[0])
-    for (let j = 0; j < 3; j++) {
-      const next = ch.parts[j].clone().applyMat4(mats[j])
-      const r0 = ch.radii[j] * (j === 0 ? 1.12 : 1.02)
-      const r1 = ch.radii[j] * (j === 2 ? 0.86 : 0.96)
-      pushCapsuleQuads(quads, prev, next, r0, r1, tess.fingerRad, col, 0.97, { rings: 2, ambient: 0.42, spec: 0.44, rim: 0.48, depthBias: bias })
-      prev = next
+  const palmLen = Math.max(0.072, kMidRaw.clone().sub(wr).dot(F))
+  const nFingerRad = Math.max(6, tess.fingerRad)
+  const nPalmRad = Math.max(12, Math.min(24, nFingerRad * 2 + 2))
+  const nJointLat = Math.max(4, Math.round(tess.capLat * 0.72))
+  const nJointLon = Math.max(6, nFingerRad)
+
+  // 1. Multi-ring sculpted anatomical palm loft: oval wrist cuff -> carpal heel ->
+  //    palmar cushion & convex dorsal arch -> curved anatomical MCP arch!
+  //    MCP arch offsets along F: middle 0mm, index -4mm, ring -5mm, pinky -13mm.
+  const palmStations = [
+    // [tF, wRad, wUln, hDors, hPalm, archDip, domeArch, padHollow]
+    [-0.10, 0.0225, 0.0215, 0.0140, 0.0130, 0.000, 0.0005, 0.0000], // oval wrist cuff (seamless forearm bridge)
+    [ 0.02, 0.0255, 0.0235, 0.0130, 0.0125, 0.000, 0.0010, 0.0005], // wrist crease
+    [ 0.24, 0.0320, 0.0285, 0.0115, 0.0142, 0.002, 0.0018, 0.0016], // carpal heel + hypothenar/thenar base
+    [ 0.52, 0.0355, 0.0310, 0.0110, 0.0125, 0.004, 0.0026, 0.0022], // sculpted mid-palm with subtle palmar hollow
+    [ 0.80, 0.0365, 0.0318, 0.0108, 0.0122, 0.007, 0.0030, 0.0012], // distal palmar cushion pad
+    [ 0.96, 0.0350, 0.0305, 0.0098, 0.0104, 0.010, 0.0028, 0.0004], // MCP knuckle crest
+    [ 1.03, 0.0310, 0.0265, 0.0068, 0.0068, 0.012, 0.0020, 0.0000]  // rounded distal MCP arch closure
+  ]
+  const palmRings = []
+  const palmCenters = []
+  const archForwardOffset = uR => {
+    // uR in [-1 (pinky/ulnar), +1 (index/radial)], peak at uR = +0.18 (middle MCP)
+    if (uR >= 0.18) {
+      const s = (uR - 0.18) / 0.82
+      return -0.0042 * s * s // index -4mm behind middle
     }
+    const s = (0.18 - uR) / 1.18
+    return -0.0132 * Math.pow(s, 1.65) // ring -5mm, pinky -13mm behind middle
+  }
+
+  for (let ip = 0; ip < palmStations.length; ip++) {
+    const [tF, wRad, wUln, hDors, hPalm, archMix, domeArch, padHollow] = palmStations[ip]
+    const ring = []
+    const baseC = wr.clone().addScaled(F, tF * palmLen)
+    palmCenters.push(baseC)
+    for (let ia = 0; ia <= nPalmRad; ia++) {
+      const ang = (ia / nPalmRad) * Math.PI * 2
+      const ca = Math.cos(ang), sa = Math.sin(ang)
+      // Super-elliptical organic palm section (rounded edges, not boxy!)
+      const sgnC = ca >= 0 ? 1 : -1, sgnS = sa >= 0 ? 1 : -1
+      const cShape = sgnC * Math.pow(Math.abs(ca), 0.88)
+      const sShape = sgnS * Math.pow(Math.abs(sa), 0.90)
+      const rOff = cShape >= 0 ? cShape * wRad : cShape * wUln
+      let nOff = sShape >= 0 ? sShape * hDors : sShape * hPalm
+      // Transverse dorsal arch (slightly domed at middle metacarpal, curving gently palmarly at borders)
+      nOff -= domeArch * cShape * cShape
+      // Sculpt smooth organic thenar (radial-palmar) & hypothenar (ulnar-palmar) cushions directly in the loft (zero z-fighting!)
+      const thenarEnv = Math.exp(-Math.pow((tF - 0.34) / 0.26, 2)) * Math.exp(-Math.pow((cShape - 0.72) / 0.42, 2))
+      const hypoEnv = Math.exp(-Math.pow((tF - 0.42) / 0.30, 2)) * Math.exp(-Math.pow((cShape + 0.78) / 0.38, 2))
+      const rBulge = 0.0052 * thenarEnv * Math.max(0, cShape) - 0.0022 * hypoEnv * Math.max(0, -cShape)
+      if (sShape < 0) {
+        const edgePad = Math.pow(Math.abs(cShape), 1.4)
+        nOff += padHollow * (1 - 1.4 * edgePad) * (-sShape)
+        nOff -= (0.0055 * thenarEnv + 0.0032 * hypoEnv) * (-sShape)
+      }
+      const fOff = (archMix / 0.012) * archForwardOffset(cShape)
+      ring.push(
+        baseC.clone()
+          .addScaled(R, rOff + rBulge)
+          .addScaled(F, fOff)
+          .addScaled(N, nOff)
+      )
+    }
+    palmRings.push(ring)
+  }
+
+  for (let ip = 0; ip < palmRings.length - 1; ip++) {
+    const midC = palmCenters[ip].clone().lerp(palmCenters[ip + 1], 0.5)
+    for (let ia = 0; ia < nPalmRad; ia++) {
+      const angMid = ((ia + 0.5) / nPalmRad) * Math.PI * 2
+      const isPalmar = Math.sin(angMid) < -0.25
+      const col = isPalmar ? rgbPalmAO : rgbHand
+      pushOrientedQuad(
+        quads,
+        palmRings[ip][ia], palmRings[ip][ia + 1],
+        palmRings[ip + 1][ia + 1], palmRings[ip + 1][ia],
+        midC,
+        { ...handMat, rgb: col, alpha: 0.97, cullBack: true }
+      )
+    }
+  }
+  // Smoothly cap the distal MCP arch center so zero gaps ever appear between knuckles
+  const lastRing = palmRings[palmRings.length - 1]
+  const distalCenter = wr.clone().addScaled(F, palmLen * 1.02).addScaled(R, 0.002)
+  for (let ia = 0; ia < nPalmRad; ia++) {
+    pushOrientedQuad(
+      quads,
+      lastRing[ia], lastRing[ia + 1], distalCenter, distalCenter,
+      palmCenters[palmCenters.length - 2],
+      { ...handMat, rgb: rgbPalmAO, alpha: 0.96, cullBack: true }
+    )
+  }
+
+  // 2. Seamless fleshy Thenar bridge & 1st web (purlicue) connecting radial palm surface cleanly to thumb MCP!
+  //    (Main thenar & hypothenar cushions are sculpted directly inside palmRings above to prevent z-fighting!)
+  const thenarBase = wr.clone().addScaled(R, 0.025).addScaled(F, palmLen * 0.24).addScaled(N, -0.0025)
+  pushCapsuleQuads(quads, thenarBase, tMcp, 0.0138, 0.0108, nFingerRad + 1, rgbHand, 0.98, { ...handMat, rings: 3, endTaper: 1.0, depthBias: bias - 0.0004 })
+  // 1st dorsal/palmar web (purlicue) softly bridging thumb MCP to radial index palm border
+  const webIdxAnchor = kIdxRaw.clone().addScaled(F, -0.014).addScaled(R, -0.004).addScaled(N, -0.001)
+  const webThumbAnchor = tCmc.clone().lerp(tMcp, 0.72).addScaled(N, -0.001)
+  pushCapsuleQuads(quads, webIdxAnchor, webThumbAnchor, 0.0074, 0.0084, nFingerRad, rgbPalmAO, 0.97, { ...handMat, rings: 2, endTaper: 0.94, depthBias: bias - 0.0002 })
+
+  // 3. Sculpted anatomical 5 digits (unified warm-porcelain material, realistic proportions,
+  //    closer natural splay, seamless rounded MCP/PIP/DIP knuckles, smooth dome tips, inter-digital webs!)
+  //    Lateral shifts along R bring the 4 fingers into natural close spacing without altering surface contact along N!
+  const lateralShiftR = [0, -0.0042, 0.0, 0.0024, 0.0042]
+  const archShiftF = [0, -0.0010, 0.0, -0.0010, -0.0020]
+  const lenScale = [1.0, 1.02, 1.00, 1.00, 0.97] // exact proportions: middle 1.00x, ring 0.93x, index 0.92x, pinky 0.74x
+  const webBasePts = []
+
+  for (let di = 0; di < chains.length; di++) {
+    const ch = chains[di]
+    const mats = handState.matrices[ch.key]
+    const isThumb = ch.thumb
+    const dR = lateralShiftR[di]
+    const dF = archShiftF[di]
+    const lSc = lenScale[di]
+
+    // Build shifted world joint chain [J0 (MCP/CMC), J1 (PIP/MCP), J2 (DIP/IP), J3 (Tip)]
+    const rawPts = [
+      ch.start.clone().applyMat4(mats[0]),
+      ch.parts[0].clone().applyMat4(mats[0]),
+      ch.parts[1].clone().applyMat4(mats[1]),
+      ch.parts[2].clone().applyMat4(mats[2])
+    ]
+    const pts = [rawPts[0].clone().addScaled(R, dR).addScaled(F, dF)]
+    for (let j = 0; j < 3; j++) {
+      const seg = rawPts[j + 1].clone().sub(rawPts[j]).scale(lSc)
+      pts.push(pts[j].clone().add(seg))
+    }
+
+    if (!isThumb) {
+      // Save proximal inter-digital web anchor (~5mm distal to MCP)
+      webBasePts.push(pts[0].clone().lerp(pts[1], 0.14).addScaled(N, -0.0018))
+      // Rounded anatomical MCP knuckle joint bridging palm arch into proximal phalanx
+      const mcpR = ch.radii[0] * 1.24
+      pushEllipsoidQuads(quads, pts[0], handFrame, mcpR * 1.02, mcpR * 1.06, mcpR * 0.96, nJointLat, nJointLon, rgbHand, 0.97, handMat)
+    } else {
+      // Seamless rounded thumb CMC & MCP transitions (unified warm porcelain!)
+      const cmcR = ch.radii[0] * 1.28
+      pushEllipsoidQuads(quads, pts[0], handFrame, cmcR, cmcR, cmcR * 0.92, nJointLat, nJointLon, rgbHand, 0.97, handMat)
+    }
+
+    // 3 anatomically tapered phalanx segments with ZERO flat cut ends + rounded PIP/DIP knuckles + dome tip!
+    const segScaleStart = isThumb ? [1.26, 1.18, 1.12] : [1.22, 1.12, 1.02]
+    const segScaleEnd   = isThumb ? [1.18, 1.10, 0.94] : [1.10, 1.00, 0.84]
+    for (let j = 0; j < 3; j++) {
+      const a = pts[j], b = pts[j + 1]
+      const r0 = ch.radii[j] * segScaleStart[j]
+      const r1 = ch.radii[j] * segScaleEnd[j]
+      pushCapsuleQuads(quads, a, b, r0, r1, nFingerRad, rgbHand, 0.98, {
+        ...handMat,
+        rings: Math.max(2, Math.round(tess.limbRings * 0.72)),
+        endTaper: 1.0
+      })
+      if (j < 2) {
+        // Seamless rounded knuckle joint ellipsoid (PIP / DIP, or thumb MCP / IP)
+        const jR = 0.5 * (r1 + ch.radii[j + 1] * segScaleStart[j + 1]) * 1.03
+        pushEllipsoidQuads(quads, b, handFrame, jR, jR * 1.04, jR * 0.95, nJointLat, nJointLon, rgbHand, 0.98, handMat)
+      } else {
+        // Smooth hemispherical dome fingertip pad!
+        const tipAxis = b.clone().sub(a)
+        const tipLen = tipAxis.length()
+        if (tipLen > 1e-4) {
+          tipAxis.scale(1 / tipLen)
+          pushDomeCapQuads(quads, b, tipAxis, r1, r1 * 1.12, Math.max(3, nJointLat), nJointLon, rgbHand, 0.98, handMat)
+        }
+      }
+    }
+  }
+
+  // 4. Subtle inter-digital skin web bridges between index-middle, middle-ring, and ring-pinky!
+  for (let wi = 0; wi < webBasePts.length - 1; wi++) {
+    const wa = webBasePts[wi], wb = webBasePts[wi + 1]
+    pushCapsuleQuads(quads, wa, wb, 0.0056, 0.0056, Math.max(6, nFingerRad - 1), rgbPalmAO, 0.96, {
+      ...handMat,
+      rings: 2,
+      endTaper: 0.92
+    })
   }
 }
 
