@@ -590,6 +590,9 @@ a:hover { text-decoration: underline; }
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+.param-val-wide {
+  min-width: 48px;
+}
 .param-row input[type="range"] {
   -webkit-appearance: none;
   appearance: none;

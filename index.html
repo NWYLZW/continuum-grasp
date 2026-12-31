@@ -15,7 +15,7 @@
   <meta name="twitter:title" content="ContinuumGrasp — The science of natural touch, grip &amp; soft-tissue squish." />
   <meta name="twitter:description" content="Real-time <1ms/frame persistent grasp, SE(3) ergonomics, 2-DOF CMC thumb closure, and FEM soft-tissue deformation. Pure JS ES modules, zero dependencies." />
   <meta name="twitter:image" content="https://raw.githubusercontent.com/NWYLZW/continuum-grasp/main/og-preview.png" />
-  <link rel="stylesheet" href="./demo.css?v=8" />
+  <link rel="stylesheet" href="./demo.css?v=9" />
 </head>
 <body>
   <!-- Full-Bleed Edge-to-Edge 3D Studio Hero Stage -->
@@ -212,6 +212,15 @@
             <input type="range" id="sliderDsize" min="0.60" max="1.60" step="0.05" value="1.00" />
             <code class="param-val" id="valDsize">1.00×</code>
           </div>
+          <div class="param-row" id="trisRow">
+            <span>Mesh Tris</span>
+            <input type="range" id="sliderTris" min="0.50" max="2.00" step="0.05" value="1.00" />
+            <code class="param-val param-val-wide" id="valTris">5.2k Δ</code>
+          </div>
+        </div>
+        <div class="seg-track seg-2" id="topoBar" role="group" aria-label="Mesh Topology">
+          <button class="seg-thumb tp-btn active" data-topo="tris" title="Render triangulated 3D mesh with triangle-edge FEM wireframe">Tris</button>
+          <button class="seg-thumb tp-btn" data-topo="quads" title="Render smooth shaded quad mesh">Quads</button>
         </div>
       </div>
 
@@ -535,6 +544,6 @@
     </div>
   </footer>
 
-  <script type="module" src="./demo.js?v=8"></script>
+  <script type="module" src="./demo.js?v=9"></script>
 </body>
 </html>
