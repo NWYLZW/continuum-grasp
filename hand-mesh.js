@@ -14,8 +14,8 @@
  *    with subtle ulnar styloid bump) seamlessly bridging into the hand's wrist collar.
  */
 
-import { Vec3, Quat, Mat4, clamp, lerp } from './src/math.js?v=14'
-import { createCanonicalHandRig } from './src/anatomical-hand.js?v=14'
+import { Vec3, Quat, Mat4, clamp, lerp } from './src/math.js?v=15'
+import { createCanonicalHandRig } from './src/anatomical-hand.js?v=15'
 
 // ── SDF Primitives & Smooth Boolean Operators ─────────────────────
 function smin(a, b, k) {

@@ -33,13 +33,13 @@ import {
   computeDomeContactPose,
   applyDomeContactFingers,
   solveBilateralHandHold
-} from './src/index.js?v=14'
+} from './src/index.js?v=15'
 import {
   createCanonicalHandRig,
   initWorldHandState,
   wrapCylinderAnatomical,
   analyzeCylinderGrip
-} from './src/anatomical-hand.js?v=14'
+} from './src/anatomical-hand.js?v=15'
 import {
   createActorRig,
   setRigChestPose,
@@ -47,21 +47,21 @@ import {
   computeClavicleKinematics,
   createDynamicGraspFSM,
   createDualHandCoordinator
-} from './src/grasp-fsm.js?v=14'
+} from './src/grasp-fsm.js?v=15'
 import {
   buildBodyCollisionCapsules,
   resolveActorBodyCollisionXZ,
   solveCollisionFreeArmIK
-} from './src/contact-target.js?v=14'
+} from './src/contact-target.js?v=15'
 import {
   createGLRenderer,
   buildSmoothGridFemMesh
-} from './gl-renderer.js?v=14'
+} from './gl-renderer.js?v=15'
 import {
   skinHandMeshDQS,
   buildMuscularArmMesh,
   getLastHandMeshBuildMs
-} from './hand-mesh.js?v=14'
+} from './hand-mesh.js?v=15'
 
 const urlParams = new URLSearchParams(window.location.search)
 const IS_POSTER = urlParams.get('poster') === '1'
@@ -698,7 +698,7 @@ function updateRadarFromEvent(e) {
   app.rx = nx; app.rz = nz
   scheduleUrlSync()
 }
-radarCanvas.addEventListener('pointerdown', e => { radarDragging = true; radarCanvas.setPointerCapture(e.pointerId); updateRadarFromEvent(e) })
+radarCanvas.addEventListener('pointerdown', e => { radarDragging = true; try { radarCanvas.setPointerCapture(e.pointerId) } catch {} updateRadarFromEvent(e) })
 radarCanvas.addEventListener('pointermove', e => { if (radarDragging) updateRadarFromEvent(e) })
 radarCanvas.addEventListener('pointerup', () => { radarDragging = false })
 radarCanvas.addEventListener('pointercancel', () => { radarDragging = false })
@@ -798,7 +798,7 @@ function updatePadFromEvent(e) {
   }
   scheduleUrlSync()
 }
-padCanvas.addEventListener('pointerdown', e => { padDragPart = null; padCanvas.setPointerCapture(e.pointerId); updatePadFromEvent(e) })
+padCanvas.addEventListener('pointerdown', e => { padDragPart = null; try { padCanvas.setPointerCapture(e.pointerId) } catch {} updatePadFromEvent(e) })
 padCanvas.addEventListener('pointermove', e => { if (padDragPart) updatePadFromEvent(e) })
 padCanvas.addEventListener('pointerup', () => { padDragPart = null })
 padCanvas.addEventListener('pointercancel', () => { padDragPart = null })
@@ -1787,6 +1787,49 @@ function conformHandFingersToFemSurface(handState, surfPose, opts = {}) {
   const fLo = [-0.68, -0.46, -0.35]
   const fHi = [1.48, 1.58, 1.38]
 
+  // Fix A: Local trust-region search (+/-0.28 rad around previous frame, 14 samples + 5 golden-section steps)
+  const searchAngle1D = (evalFn, lo, hi, prev, hasPrev, fallback) => {
+    const sLo = (tState && hasPrev) ? Math.max(lo, prev - 0.28) : lo
+    const sHi = (tState && hasPrev) ? Math.min(hi, prev + 0.28) : hi
+    const sSpan = Math.max(1e-5, sHi - sLo)
+    const nSamples = (tState && hasPrev) ? 14 : 18
+    let bestA = hasPrev ? clamp(prev, sLo, sHi) : fallback
+    let bestS = Infinity
+    for (let si = 0; si <= nSamples; si++) {
+      const a = sLo + sSpan * (si / nSamples)
+      const sc = evalFn(a)
+      if (sc < bestS) { bestS = sc; bestA = a }
+    }
+    let loR = Math.max(sLo, bestA - sSpan / nSamples)
+    let hiR = Math.min(sHi, bestA + sSpan / nSamples)
+    for (let ri = 0; ri < 5; ri++) {
+      const m1 = loR + (hiR - loR) * 0.381966
+      const m2 = loR + (hiR - loR) * 0.618034
+      const s1 = evalFn(m1), s2 = evalFn(m2)
+      if (s1 < bestS) { bestS = s1; bestA = m1 }
+      if (s2 < bestS) { bestS = s2; bestA = m2 }
+      if (s1 < s2) hiR = m2; else loR = m1
+    }
+    return bestA
+  }
+
+  // Fix B: Smooth barrier-respecting velocity clamp (replaces hard discontinuous step=bestAng overrides!)
+  const applySafeSmoothStep = (prev, bestAng, maxRate, gain, isSafeFn) => {
+    if (!tState) return bestAng
+    let step = smoothScalar(prev, bestAng, tDt, maxRate, gain)
+    if (!Number.isFinite(prev) || Math.abs(step - bestAng) <= 1e-4) return step
+    if (!isSafeFn(step)) {
+      let uLo = step, uHi = bestAng
+      for (let bi = 0; bi < 6; bi++) {
+        const mid = 0.5 * (uLo + uHi)
+        if (isSafeFn(mid)) uHi = mid
+        else uLo = mid
+      }
+      step = clamp(uHi, prev - 0.16, prev + 0.16)
+    }
+    return step
+  }
+
   // Pass 1: Conform all 4 fingers (MCP, PIP, DIP->TIP) sequentially onto TRUE teardrop FEM surface!
   for (let di = 1; di <= 4; di++) {
     const chain = chains[di]
@@ -1796,7 +1839,7 @@ function conformHandFingersToFemSurface(handState, surfPose, opts = {}) {
       const ec = chain.parts[j].clone().applyMat4(mats[j])
       const vx = ec.x - pv.x, vy = ec.y - pv.y, vz = ec.z - pv.z
       const rSkin = chain.radii[j] * 0.94
-      const lo = fLo[j], hi = fHi[j], span = hi - lo
+      const lo = fLo[j], hi = fHi[j]
       const fKey = `${di}_${j}`
       const prevF = tState ? tState.femFingerFlex[fKey] : undefined
       const hasPrev = Number.isFinite(prevF)
@@ -1813,31 +1856,15 @@ function conformHandFingersToFemSurface(handState, surfPose, opts = {}) {
         const pen = deepPenEnd * (90 + 160000 * deepPenEnd) + deepPenMid * (80 + 110000 * deepPenMid)
         const hug = 3200 * errEnd * errEnd + 900 * errMid * errMid
         const naturalCurl = 0.025 * (ang - (j === 0 ? 0.14 : 0.24)) * (ang - (j === 0 ? 0.14 : 0.24))
-        const cont = hasPrev ? 0.04 * (ang - prevF) * (ang - prevF) : 0
+        const cont = hasPrev ? 0.65 * (ang - prevF) * (ang - prevF) : 0
         return hug + pen + naturalCurl + cont
       }
 
-      let bestAng = hasPrev ? prevF : 0.2, bestSc = Infinity
-      for (let si = 0; si <= 16; si++) {
-        const ang = lo + span * (si / 16)
-        const sc = evalAng(ang)
-        if (sc < bestSc) { bestSc = sc; bestAng = ang }
-      }
-      let loR = Math.max(lo, bestAng - span / 16), hiR = Math.min(hi, bestAng + span / 16)
-      for (let ri = 0; ri < 4; ri++) {
-        const m1 = loR + (hiR - loR) * 0.381966, m2 = loR + (hiR - loR) * 0.618034
-        const s1 = evalAng(m1), s2 = evalAng(m2)
-        if (s1 < bestSc) { bestSc = s1; bestAng = m1 }
-        if (s2 < bestSc) { bestSc = s2; bestAng = m2 }
-        if (s1 < s2) hiR = m2; else loR = m1
-      }
-
-      let step = tState ? smoothScalar(prevF, bestAng, tDt, 5.2, 16.0) : bestAng
-      // Safety-first asymmetric smoothing: never let temporal lag drive a finger into over-penetration!
-      if (tState && Math.abs(step - bestAng) > 1e-3) {
-        rotatePointAroundAxis(pv, vx, vy, vz, fingerHinge.x, fingerHinge.y, fingerHinge.z, step, _pt)
-        if (queryFemTorsoSDF(_pt, 2).sdf - rSkin < safePenFloor) step = bestAng
-      }
+      const bestAng = searchAngle1D(evalAng, lo, hi, prevF, hasPrev, 0.2)
+      const step = applySafeSmoothStep(prevF, bestAng, 2.8, 10.0, a => {
+        rotatePointAroundAxis(pv, vx, vy, vz, fingerHinge.x, fingerHinge.y, fingerHinge.z, a, _pt)
+        return queryFemTorsoSDF(_pt, 2).sdf - rSkin >= safePenFloor
+      })
       if (tState) tState.femFingerFlex[fKey] = step
       handState.appliedAngles[`d_${di}_${j}`] = step
       if (Math.abs(step) > 1e-4) {
@@ -1864,8 +1891,9 @@ function conformHandFingersToFemSurface(handState, surfPose, opts = {}) {
   const oppAxis = new Vec3().crossVectors(mcDir, palmIn)
   if (oppAxis.lengthSq() > 1e-6) {
     oppAxis.normalize()
-    const loOpp = -1.05, hiOpp = 1.35, spanOpp = hiOpp - loOpp
+    const loOpp = -1.05, hiOpp = 1.35
     const prevOpp = tState ? tState.femThumbFlex[0] : undefined
+    const hasPrevOpp = Number.isFinite(prevOpp)
     const rSkin0 = thumb.radii[0] * 0.94
     const rSkin1 = thumb.radii[1] * 0.94
     const rSkin2 = thumb.radii[2] * 0.94
@@ -1883,19 +1911,14 @@ function conformHandFingersToFemSurface(handState, surfPose, opts = {}) {
       const deep1 = Math.max(0, (-softPress - 0.0002) - d1)
       const deep2 = Math.max(0, (-softPress - 0.0002) - d2)
       const tipSink = Math.max(0, (-softPress * 0.4) - d2)
-      return 2200 * err0 * err0 + 850 * tipSink * tipSink + deep0 * (100 + 180000 * deep0) + deep1 * (120 + 220000 * deep1) + deep2 * (140 + 240000 * deep2) + 0.04 * (ang - 0.14) * (ang - 0.14)
+      const cont = hasPrevOpp ? 0.65 * (ang - prevOpp) * (ang - prevOpp) : 0
+      return 2200 * err0 * err0 + 850 * tipSink * tipSink + deep0 * (100 + 180000 * deep0) + deep1 * (120 + 220000 * deep1) + deep2 * (140 + 240000 * deep2) + 0.04 * (ang - 0.14) * (ang - 0.14) + cont
     }
-    let bestOpp = 0.14, bestOppSc = Infinity
-    for (let si = 0; si <= 18; si++) {
-      const ang = loOpp + spanOpp * (si / 18)
-      const sc = evalOpp(ang)
-      if (sc < bestOppSc) { bestOppSc = sc; bestOpp = ang }
-    }
-    let oppStep = tState ? smoothScalar(prevOpp, bestOpp, tDt, 4.5, 14.0) : bestOpp
-    if (tState && Math.abs(oppStep - bestOpp) > 1e-3) {
-      rotatePointAroundAxis(p0, v2x, v2y, v2z, oppAxis.x, oppAxis.y, oppAxis.z, oppStep, _pt3)
-      if (queryFemTorsoSDF(_pt3, 2).sdf - rSkin2 < safePenFloor) oppStep = bestOpp
-    }
+    const bestOpp = searchAngle1D(evalOpp, loOpp, hiOpp, prevOpp, hasPrevOpp, 0.14)
+    const oppStep = applySafeSmoothStep(prevOpp, bestOpp, 2.7, 10.0, a => {
+      rotatePointAroundAxis(p0, v2x, v2y, v2z, oppAxis.x, oppAxis.y, oppAxis.z, a, _pt3)
+      return queryFemTorsoSDF(_pt3, 2).sdf - rSkin2 >= safePenFloor
+    })
     if (tState) tState.femThumbFlex[0] = oppStep
     handState.appliedAngles.dt_0 = oppStep
     if (Math.abs(oppStep) > 1e-4) {
@@ -1913,9 +1936,10 @@ function conformHandFingersToFemSurface(handState, surfPose, opts = {}) {
     if (tHinge.lengthSq() > 1e-6) tHinge.normalize()
     else tHinge.copy(fingerHinge)
 
-    const lo = -0.68, hi = j === 1 ? 1.35 : 1.30, span = hi - lo
+    const lo = -0.68, hi = j === 1 ? 1.35 : 1.30
     const rSkin = thumb.radii[j] * 0.94
     const prevT = tState ? tState.femThumbFlex[j] : undefined
+    const hasPrevT = Number.isFinite(prevT)
     const evalT = ang => {
       rotatePointAroundAxis(pv, vx, vy, vz, tHinge.x, tHinge.y, tHinge.z, ang, _pt)
       _mid.set(pv.x * 0.45 + _pt.x * 0.55, pv.y * 0.45 + _pt.y * 0.55, pv.z * 0.45 + _pt.z * 0.55)
@@ -1924,19 +1948,14 @@ function conformHandFingersToFemSurface(handState, surfPose, opts = {}) {
       const errEnd = dEnd - targetSurfOffset
       const errMid = dMid - targetSurfOffset
       const deep = Math.max(0, (-softPress - 0.0005) - dEnd)
-      return 3000 * errEnd * errEnd + 800 * errMid * errMid + deep * (90 + 160000 * deep) + 0.03 * (ang - 0.18) * (ang - 0.18)
+      const cont = hasPrevT ? 0.65 * (ang - prevT) * (ang - prevT) : 0
+      return 3000 * errEnd * errEnd + 800 * errMid * errMid + deep * (90 + 160000 * deep) + 0.03 * (ang - 0.18) * (ang - 0.18) + cont
     }
-    let bestAng = 0.18, bestSc = Infinity
-    for (let si = 0; si <= 16; si++) {
-      const ang = lo + span * (si / 16)
-      const sc = evalT(ang)
-      if (sc < bestSc) { bestSc = sc; bestAng = ang }
-    }
-    let step = tState ? smoothScalar(prevT, bestAng, tDt, 4.8, 16.0) : bestAng
-    if (tState && Math.abs(step - bestAng) > 1e-3) {
-      rotatePointAroundAxis(pv, vx, vy, vz, tHinge.x, tHinge.y, tHinge.z, step, _pt)
-      if (queryFemTorsoSDF(_pt, 2).sdf - rSkin < safePenFloor) step = bestAng
-    }
+    const bestAng = searchAngle1D(evalT, lo, hi, prevT, hasPrevT, 0.18)
+    const step = applySafeSmoothStep(prevT, bestAng, 2.8, 10.0, a => {
+      rotatePointAroundAxis(pv, vx, vy, vz, tHinge.x, tHinge.y, tHinge.z, a, _pt)
+      return queryFemTorsoSDF(_pt, 2).sdf - rSkin >= safePenFloor
+    })
     if (tState) tState.femThumbFlex[j] = step
     handState.appliedAngles[`dt_${j}`] = step
     if (Math.abs(step) > 1e-4) {
@@ -1944,7 +1963,7 @@ function conformHandFingersToFemSurface(handState, surfPose, opts = {}) {
     }
   }
 
-  // Post-Pass Tip Safety Lift: guarantee every digit tip stays within liveSoftDepthMm (<= 0.2mm over-penetration!)
+  // Fix C: Continuous 6-step bisection for Post-Pass Tip Safety Lift (replaces coarse -0.06 staircase!)
   for (let di = 0; di < chains.length; di++) {
     const ch = chains[di]
     const mats = handState.matrices[ch.key]
@@ -1955,16 +1974,19 @@ function conformHandFingersToFemSurface(handState, surfPose, opts = {}) {
       const pv = ch.start.clone().applyMat4(mats[0])
       const liftAxis = di === 0 && oppAxis.lengthSq() > 1e-6 ? oppAxis : fingerHinge
       const vx = tipNow.x - pv.x, vy = tipNow.y - pv.y, vz = tipNow.z - pv.z
-      let bestLift = 0
-      for (let li = 1; li <= 12; li++) {
-        const dAng = -0.06 * li
+      const isTipSafe = dAng => {
         rotatePointAroundAxis(pv, vx, vy, vz, liftAxis.x, liftAxis.y, liftAxis.z, dAng, _pt)
-        if (queryFemTorsoSDF(_pt, 2).sdf - ch.radii[2] * 0.94 >= -liveSoftDepthM + 0.0003) {
-          bestLift = dAng
-          break
-        }
-        bestLift = dAng
+        return queryFemTorsoSDF(_pt, 3).sdf - ch.radii[2] * 0.94 >= -liveSoftDepthM + 0.0009
       }
+      let bLo = -0.45, bHi = 0.0
+      if (isTipSafe(bLo)) {
+        for (let bi = 0; bi < 7; bi++) {
+          const mid = 0.5 * (bLo + bHi)
+          if (isTipSafe(mid)) bLo = mid
+          else bHi = mid
+        }
+      }
+      const bestLift = tState ? clamp(bLo, -0.26, 0.0) : bLo
       if (Math.abs(bestLift) > 1e-4) {
         applyHandTurnAround(pv, new Quat().setFromAxisAngle(liftAxis, bestLift), mats, 0)
         if (di === 0) {
@@ -2644,10 +2666,10 @@ function stepAndRender(dt) {
       if (app.greedyFsm) {
         app.domeActiveSide = wantSide
         if (app.frameIdx - app.lastSwitchFrame < 20) app.flickerCount++
-        app.lastSwitchFrame = app.frameIdx; app.temporal.dome = {}
+        app.lastSwitchFrame = app.frameIdx; app.temporal.dome = {}; app.prevAngles[wantSide] = {}
       } else {
         app.domeSwitchTimer += dt
-        if (app.domeSwitchTimer > 0.20) { app.domeActiveSide = wantSide; app.domeSwitchTimer = 0; app.temporal.dome = {} }
+        if (app.domeSwitchTimer > 0.20) { app.domeActiveSide = wantSide; app.domeSwitchTimer = 0; app.temporal.dome = {}; app.prevAngles[wantSide] = {} }
       }
     } else {
       app.domeSwitchTimer = Math.max(0, app.domeSwitchTimer - dt * 2)
@@ -2864,10 +2886,13 @@ function stepAndRender(dt) {
     }
 
     let sol = isCup ? solveSurfaceCupArm(0) : solveHeadPatArm()
-    if (isCup && sol.armIK.blockedByTorso && sol.armIK.reachRatio <= 1.08) {
+    if (isCup && (sol.armIK.blockedByTorso || sol.armIK.armTorsoClipMm > 0.35) && sol.armIK.reachRatio <= 1.08) {
       for (const extraFlank of [0.16, 0.28, -0.10]) {
         const alt = solveSurfaceCupArm(extraFlank)
-        if (!alt.armIK.blockedByTorso) { sol = alt; break }
+        if (!alt.armIK.blockedByTorso && alt.armIK.armTorsoClipMm < sol.armIK.armTorsoClipMm) {
+          sol = alt
+          if (sol.armIK.armTorsoClipMm <= 0.35) break
+        }
       }
     }
 
@@ -2901,9 +2926,51 @@ function stepAndRender(dt) {
     let webCenter = null, hs = null
 
     if (!outOfReach) {
-      hs = initWorldHandState(handRig, armIK.wristReached, pose.normal, pose.forward)
+      // Fix D: Temporal smoothing on solveSurfaceCupArm palm frame (wristReached, normal, forward)
+      // with flush surface re-projection so fast Dome Size / Pull sweeps keep maxPalmGap <= 0.1 mm!
+      let wristUse = armIK.wristReached
+      let normUse = pose.normal
+      let fwdUse = pose.forward
+      if (isCup && useTemporal) {
+        const pf = app.temporal.dome.palmFrame
+        if (pf && pf.side === activeSide) {
+          const alpha = 1.0 - Math.exp(-22.0 * dt)
+          pf.normal.lerp(pose.normal, alpha).normalize()
+          pf.forward.lerp(pose.forward, alpha)
+          pf.forward.addScaled(pf.normal, -pf.forward.dot(pf.normal))
+          if (pf.forward.lengthSq() > 1e-6) pf.forward.normalize()
+          else pf.forward.copy(pose.forward)
+          pf.wrist.lerp(armIK.wristReached, alpha)
+          // Re-project palm inner pad onto live FEM surface so fast dome-size / pull changes never float!
+          const pIn = pf.wrist.clone().addScaled(pf.forward, handRig.palmMidLen * 0.54).addScaled(pf.normal, -0.006)
+          const qP = queryFemTorsoSDF(pIn, 2)
+          if (qP.sdf > 0.00004) {
+            pf.wrist.addScaled(qP.normal, -(qP.sdf + softPress * 0.2))
+          } else if (qP.sdf < -softPress - 0.0025) {
+            pf.wrist.addScaled(qP.normal, (-softPress - 0.0015) - qP.sdf)
+          }
+          wristUse = pf.wrist.clone()
+          normUse = pf.normal.clone()
+          fwdUse = pf.forward.clone()
+          armIK.wristReached.copy(wristUse)
+        } else {
+          app.temporal.dome.palmFrame = {
+            side: activeSide,
+            wrist: armIK.wristReached.clone(),
+            normal: pose.normal.clone(),
+            forward: pose.forward.clone()
+          }
+        }
+      } else if (app.temporal.dome.palmFrame) {
+        app.temporal.dome.palmFrame = null
+      }
+
+      const poseUse = (normUse === pose.normal && fwdUse === pose.forward)
+        ? pose
+        : { ...pose, normal: normUse, forward: fwdUse }
+      hs = initWorldHandState(handRig, wristUse, normUse, fwdUse)
       if (isCup) {
-        const rep = conformHandFingersToFemSurface(hs, pose, {
+        const rep = conformHandFingersToFemSurface(hs, poseUse, {
           softPress,
           liveSoftDepthM: softPress + 0.0155 * squeezePulse + 0.002,
           temporal: useTemporal ? { dt, state: app.temporal.dome } : null
@@ -2942,6 +3009,8 @@ function stepAndRender(dt) {
         }
       }
     } else {
+      app.temporal.dome = {}
+      app.prevAngles[activeSide] = {}
       clipMm = app.bodyClipMm
     }
     solveMs = performance.now() - tSolve0
